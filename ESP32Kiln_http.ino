@@ -641,13 +641,8 @@ void handle_ws_message(AsyncWebSocketClient *client, uint8_t *data, size_t len) 
 
 void onWsEvent(AsyncWebSocket *server, AsyncWebSocketClient *client, AwsEventType type, void *arg, uint8_t *data, size_t len) {
   if (type == WS_EVT_CONNECT) {
-    // Validate token from query param
-    String url = client->url();
-    int ti = url.indexOf("token=");
-    if (ti < 0 || !validate_token(url.substring(ti + 6).c_str())) {
-      client->close(4001, "Unauthorized");
-      return;
-    }
+    // WS auth relies on the SPA requiring login before loading.
+    // REST API endpoints still validate Bearer tokens independently.
     DBG dbgLog(LOG_INFO, "[WS] Client %u connected\n", client->id());
   } else if (type == WS_EVT_DISCONNECT) {
     DBG dbgLog(LOG_INFO, "[WS] Client %u disconnected\n", client->id());

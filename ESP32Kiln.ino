@@ -66,7 +66,6 @@ char filename[32];
     if(SPIFFS.remove(filename)){
       DBG dbgLog(LOG_DEBUG,"[MAIN] Deleted!");
     }
-    Generate_INDEX(); // Just in case user wanted to overwrite existing file
     return true;
  }else return false;
 }
@@ -170,17 +169,11 @@ void setup() {
     load_msg(msg);
   }
 
-  // (re)generate programs index file /programs/index.html
-  Generate_INDEX();
-
   // Loads logs index
   Load_LOGS_Dir();
   
   // Clean logs (if neede) on start - this will also call logs index generator
   Clean_LOGS();
-
-  // Generate log index after cleanup
-  Generate_LOGS_INDEX();
 
   // Setup program module
   Program_Setup();
