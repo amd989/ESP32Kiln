@@ -584,6 +584,9 @@ void Program_Loop(void *parameter)
       }
     }
 
+    // WebSocket periodic push
+    ws_loop();
+
     // yield();
     vTaskDelay(10); // This should enable to run other tasks on this core
   }
