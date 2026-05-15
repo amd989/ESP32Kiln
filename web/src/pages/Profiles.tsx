@@ -3,15 +3,51 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { FileText, Download, Trash2, Upload } from "lucide-react";
-
-const mockProfiles = [
-  { name: "bisque_fire.txt", size: "1.2 KB", description: "Standard bisque firing to cone 06" },
-  { name: "glaze_cone6.txt", size: "1.8 KB", description: "Mid-range glaze firing to cone 6" },
-  { name: "glass_slump.txt", size: "0.9 KB", description: "Glass slumping at 680°C" },
-  { name: "annealing.txt", size: "0.6 KB", description: "Glass annealing schedule" },
-];
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { api } from "@/lib/api";
+import { useRef } from "react";
+import { toast } from "sonner";
 
 const Profiles = () => {
+  const queryClient = useQueryClient();
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  const { data: programs = [], isLoading } = useQuery({
+    queryKey: ["programs"],
+    queryFn: api.getPrograms,
+  });
+
+  const loadMutation = useMutation({
+    mutationFn: api.loadProgram,
+    onSuccess: () => toast.success("Program loaded"),
+    onError: (e: Error) => toast.error(e.message),
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: api.deleteProgram,
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["programs"] });
+      toast.success("Program deleted");
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
+
+  const uploadMutation = useMutation({
+    mutationFn: api.uploadProgram,
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["programs"] });
+      toast.success("Program uploaded");
+      if (fileRef.current) fileRef.current.value = "";
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
+
+  const handleUpload = (e: React.FormEvent) => {
+    e.preventDefault();
+    const file = fileRef.current?.files?.[0];
+    if (file) uploadMutation.mutate(file);
+  };
+
   return (
     <div className="space-y-6">
       <PageHeader title="Temperature Profiles" breadcrumbs={[{ label: "Profiles" }]} />
@@ -27,7 +63,9 @@ const Profiles = () => {
             </TableRow>
           </TableHeader>
           <TableBody>
-            {mockProfiles.map((p) => (
+            {isLoading ? (
+              <TableRow><TableCell colSpan={4} className="text-center text-muted-foreground">Loading...</TableCell></TableRow>
+            ) : programs.map((p) => (
               <TableRow key={p.name}>
                 <TableCell>
                   <div className="flex items-center gap-2">
@@ -39,10 +77,10 @@ const Profiles = () => {
                 <TableCell className="text-sm text-muted-foreground">{p.description}</TableCell>
                 <TableCell className="text-right">
                   <div className="flex justify-end gap-2">
-                    <Button variant="ghost" size="sm" className="text-primary hover:text-primary">
+                    <Button variant="ghost" size="sm" className="text-primary hover:text-primary" onClick={() => loadMutation.mutate(p.name)}>
                       <Download className="h-3.5 w-3.5 mr-1" /> Load
                     </Button>
-                    <Button variant="ghost" size="sm" className="text-destructive hover:text-destructive">
+                    <Button variant="ghost" size="sm" className="text-destructive hover:text-destructive" onClick={() => deleteMutation.mutate(p.name)}>
                       <Trash2 className="h-3.5 w-3.5 mr-1" /> Delete
                     </Button>
                   </div>
@@ -58,9 +96,11 @@ const Profiles = () => {
           <Upload className="inline h-4 w-4 mr-2 text-warning" />
           Upload New Program
         </h2>
-        <form action="/upload" method="post" encType="multipart/form-data" className="flex flex-col sm:flex-row gap-3">
-          <Input type="file" name="file" accept=".txt,.ino" className="flex-1" />
-          <Button type="submit" className="font-heading text-sm">Upload</Button>
+        <form onSubmit={handleUpload} className="flex flex-col sm:flex-row gap-3">
+          <Input type="file" ref={fileRef} name="file" accept=".txt,.ino" className="flex-1" />
+          <Button type="submit" className="font-heading text-sm" disabled={uploadMutation.isPending}>
+            {uploadMutation.isPending ? "Uploading..." : "Upload"}
+          </Button>
         </form>
       </div>
     </div>
