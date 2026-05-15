@@ -2,73 +2,22 @@ import { Thermometer, Target, Layers, Gauge, Play, Pause, Square, AlertTriangle 
 import { StatusMetric } from "@/components/StatusMetric";
 import { ReadingItem } from "@/components/ReadingItem";
 import { Button } from "@/components/ui/button";
-import { Line } from "react-chartjs-2";
 import {
-  Chart as ChartJS,
-  CategoryScale,
-  LinearScale,
-  PointElement,
-  LineElement,
-  Title,
+  LineChart,
+  Line,
+  XAxis,
+  YAxis,
+  CartesianGrid,
   Tooltip,
   Legend,
-  Filler,
-} from "chart.js";
+  ResponsiveContainer,
+} from "recharts";
 
-ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, Title, Tooltip, Legend, Filler);
-
-const chartData = {
-  labels: Array.from({ length: 25 }, (_, i) => `${i * 10}m`),
-  datasets: [
-    {
-      label: "Set Profile",
-      data: [20, 50, 120, 200, 320, 450, 550, 650, 750, 800, 850, 900, 950, 1000, 1000, 1000, 950, 850, 700, 550, 400, 280, 180, 100, 40],
-      borderColor: "hsl(211, 80%, 55%)",
-      backgroundColor: "hsla(211, 80%, 55%, 0.1)",
-      tension: 0.3,
-      fill: true,
-      pointRadius: 0,
-    },
-    {
-      label: "Actual Temp",
-      data: [20, 48, 115, 195, 310, 440, 535, 640, 735, 790, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null],
-      borderColor: "hsl(11, 78%, 57%)",
-      backgroundColor: "hsla(11, 78%, 57%, 0.1)",
-      tension: 0.3,
-      fill: false,
-      pointRadius: 0,
-      borderWidth: 2,
-    },
-  ],
-};
-
-const chartOptions = {
-  responsive: true,
-  maintainAspectRatio: false,
-  plugins: {
-    legend: {
-      position: "top" as const,
-      labels: { color: "hsl(0, 0%, 55%)", font: { family: "JetBrains Mono", size: 11 } },
-    },
-    title: {
-      display: true,
-      text: "Set program: Bisque Fire vs actual temperature",
-      color: "hsl(0, 0%, 75%)",
-      font: { family: "JetBrains Mono", size: 13 },
-    },
-  },
-  scales: {
-    x: {
-      ticks: { color: "hsl(0, 0%, 45%)", font: { family: "JetBrains Mono", size: 10 } },
-      grid: { color: "hsl(0, 0%, 20%)" },
-    },
-    y: {
-      ticks: { color: "hsl(0, 0%, 45%)", font: { family: "JetBrains Mono", size: 10 } },
-      grid: { color: "hsl(0, 0%, 20%)" },
-      title: { display: true, text: "°C", color: "hsl(0, 0%, 55%)" },
-    },
-  },
-};
+const profileData = Array.from({ length: 25 }, (_, i) => ({
+  time: `${i * 10}m`,
+  setProfile: [20, 50, 120, 200, 320, 450, 550, 650, 750, 800, 850, 900, 950, 1000, 1000, 1000, 950, 850, 700, 550, 400, 280, 180, 100, 40][i],
+  actualTemp: [20, 48, 115, 195, 310, 440, 535, 640, 735, 790, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null][i],
+}));
 
 const Index = () => {
   return (
@@ -87,7 +36,31 @@ const Index = () => {
         <div className="xl:col-span-8 rounded-lg border border-border bg-card p-4">
           <h2 className="font-heading text-sm font-semibold text-foreground mb-4">Temperature Profile</h2>
           <div className="h-[400px] md:h-[500px]" id="ProgramChart">
-            <Line data={chartData} options={chartOptions} />
+            <ResponsiveContainer width="100%" height="100%">
+              <LineChart data={profileData}>
+                <CartesianGrid strokeDasharray="3 3" stroke="hsl(0, 0%, 20%)" />
+                <XAxis dataKey="time" tick={{ fill: "hsl(0, 0%, 45%)", fontSize: 10 }} />
+                <YAxis unit="°C" tick={{ fill: "hsl(0, 0%, 45%)", fontSize: 10 }} />
+                <Tooltip />
+                <Legend />
+                <Line
+                  type="monotone"
+                  dataKey="setProfile"
+                  name="Set Profile"
+                  stroke="hsl(211, 80%, 55%)"
+                  dot={false}
+                  strokeWidth={2}
+                />
+                <Line
+                  type="monotone"
+                  dataKey="actualTemp"
+                  name="Actual Temp"
+                  stroke="hsl(11, 78%, 57%)"
+                  dot={false}
+                  strokeWidth={2}
+                />
+              </LineChart>
+            </ResponsiveContainer>
           </div>
         </div>
 
