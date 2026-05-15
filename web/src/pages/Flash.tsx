@@ -2,8 +2,30 @@ import { PageHeader } from "@/components/PageHeader";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { AlertTriangle, Upload } from "lucide-react";
+import { useRef, useState } from "react";
+import { api } from "@/lib/api";
+import { toast } from "sonner";
 
 const Flash = () => {
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [flashing, setFlashing] = useState(false);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const file = fileRef.current?.files?.[0];
+    if (!file) return;
+
+    setFlashing(true);
+    try {
+      await api.flashFirmware(file);
+      toast.success("Firmware uploaded. Device is rebooting...");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Flash failed");
+    } finally {
+      setFlashing(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
       <PageHeader title="Flash Firmware" breadcrumbs={[{ label: "Flash Firmware" }]} />
@@ -19,10 +41,10 @@ const Flash = () => {
             </p>
           </div>
         </div>
-        <form action="/flash" method="post" encType="multipart/form-data" className="space-y-4">
-          <Input type="file" name="firmware" accept=".bin" />
-          <Button type="submit" variant="destructive" className="font-heading text-sm">
-            <Upload className="mr-2 h-4 w-4" /> Flash Firmware
+        <form onSubmit={handleSubmit} className="space-y-4">
+          <Input type="file" ref={fileRef} name="firmware" accept=".bin" />
+          <Button type="submit" variant="destructive" className="font-heading text-sm" disabled={flashing}>
+            <Upload className="mr-2 h-4 w-4" /> {flashing ? "Flashing..." : "Flash Firmware"}
           </Button>
         </form>
       </div>

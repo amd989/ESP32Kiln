@@ -2,8 +2,17 @@ import { PageHeader } from "@/components/PageHeader";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
 import { Flame, ExternalLink } from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
+import { api } from "@/lib/api";
 
 const About = () => {
+  const { data: debug } = useQuery({
+    queryKey: ["debug"],
+    queryFn: api.getDebug,
+  });
+
+  const version = String(debug?.version ?? "...");
+
   return (
     <div className="space-y-6">
       <PageHeader title="About" breadcrumbs={[{ label: "About" }]} />
@@ -18,7 +27,7 @@ const About = () => {
             </div>
             <div>
               <h2 className="font-heading text-xl font-bold text-foreground">ESP32Kiln</h2>
-              <Badge variant="secondary" className="mt-2 font-mono">v2.0.0</Badge>
+              <Badge variant="secondary" className="mt-2 font-mono">{version}</Badge>
             </div>
             <p className="text-sm text-muted-foreground leading-relaxed">
               Open-source PID kiln controller for ceramics, glass fusing, enameling, and heat treatment.
