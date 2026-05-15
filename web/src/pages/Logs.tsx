@@ -1,14 +1,15 @@
 import { PageHeader } from "@/components/PageHeader";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { ScrollText } from "lucide-react";
-
-const mockLogs = [
-  { name: "20240115_143210.log", size: "4.5 KB", program: "bisque_fire.txt" },
-  { name: "20240112_091500.log", size: "3.8 KB", program: "glaze_cone6.txt" },
-  { name: "20240110_160045.log", size: "2.1 KB", program: "glass_slump.txt" },
-];
+import { useQuery } from "@tanstack/react-query";
+import { api } from "@/lib/api";
 
 const Logs = () => {
+  const { data: logs = [], isLoading } = useQuery({
+    queryKey: ["logs"],
+    queryFn: api.getLogs,
+  });
+
   return (
     <div className="space-y-6">
       <PageHeader title="Data Logs" breadcrumbs={[{ label: "Logs" }]} />
@@ -19,20 +20,22 @@ const Logs = () => {
             <TableRow className="bg-muted/50">
               <TableHead className="font-heading text-xs">Logfile</TableHead>
               <TableHead className="font-heading text-xs">Size</TableHead>
-              <TableHead className="font-heading text-xs">Program Name</TableHead>
+              <TableHead className="font-heading text-xs">Description</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
-            {mockLogs.map((l) => (
+            {isLoading ? (
+              <TableRow><TableCell colSpan={3} className="text-center text-muted-foreground">Loading...</TableCell></TableRow>
+            ) : logs.map((l) => (
               <TableRow key={l.name}>
                 <TableCell>
-                  <div className="flex items-center gap-2">
+                  <a href={`/api/logs/${encodeURIComponent(l.name)}`} target="_blank" rel="noopener noreferrer" className="flex items-center gap-2 hover:underline">
                     <ScrollText className="h-4 w-4 text-primary" />
                     <span className="font-mono text-sm">{l.name}</span>
-                  </div>
+                  </a>
                 </TableCell>
                 <TableCell className="font-mono text-sm text-muted-foreground">{l.size}</TableCell>
-                <TableCell className="text-sm text-muted-foreground">{l.program}</TableCell>
+                <TableCell className="text-sm text-muted-foreground">{l.description}</TableCell>
               </TableRow>
             ))}
           </TableBody>
