@@ -36,6 +36,7 @@ export default defineConfig({
   build: {
     outDir: "../data/www",
     emptyOutDir: true,
+    assetsDir: "",
     rollupOptions: {
       output: {
         manualChunks: {

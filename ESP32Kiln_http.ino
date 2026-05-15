@@ -718,11 +718,6 @@ void SETUP_WebServer(void) {
     }
   );
 
-  // Serve static files from /www/ with gzip support
-  server.serveStatic("/", SPIFFS, "/www/").setDefaultFile("index.html");
-
-  // Serve program and log raw files via API
-  // These use regex-like patterns: /api/programs/* and /api/logs/*
   server.onNotFound([](AsyncWebServerRequest *request) {
     String url = request->url();
 
@@ -750,13 +745,46 @@ void SETUP_WebServer(void) {
       return;
     }
 
-    // SPA catch-all: serve index.html for client-side routing
-    if (!url.startsWith("/api/") && !url.startsWith("/ws")) {
-      request->send(SPIFFS, "/www/index.html", "text/html");
+    // API 404
+    if (url.startsWith("/api/") || url.startsWith("/ws")) {
+      request->send(404, "application/json", "{\"error\":\"Not found\"}");
       return;
     }
 
-    request->send(404, "application/json", "{\"error\":\"Not found\"}");
+    // Static file serving with gzip support
+    // Only .gz files exist on SPIFFS (originals deleted at build time)
+    String path = url;
+    if (path.endsWith("/")) path += "index.html";
+
+    String gz_path = "/www" + path + ".gz";
+    DBG dbgLog(LOG_DEBUG, "[HTTP] Static: %s -> %s\n", url.c_str(), gz_path.c_str());
+    if (SPIFFS.exists(gz_path)) {
+      const char *mime = "application/octet-stream";
+      if (path.endsWith(".js")) mime = "application/javascript";
+      else if (path.endsWith(".css")) mime = "text/css";
+      else if (path.endsWith(".html")) mime = "text/html";
+      else if (path.endsWith(".json")) mime = "application/json";
+      else if (path.endsWith(".svg")) mime = "image/svg+xml";
+      else if (path.endsWith(".png")) mime = "image/png";
+      else if (path.endsWith(".ico")) mime = "image/x-icon";
+
+      DBG dbgLog(LOG_DEBUG, "[HTTP] Serving: %s as %s\n", gz_path.c_str(), mime);
+      AsyncWebServerResponse *response = request->beginResponse(SPIFFS, gz_path, mime);
+      response->addHeader("Content-Encoding", "gzip");
+      request->send(response);
+      return;
+    }
+
+    DBG dbgLog(LOG_DEBUG, "[HTTP] Not found on SPIFFS: %s\n", gz_path.c_str());
+    // SPA catch-all: serve index.html.gz for client-side routing
+    if (SPIFFS.exists("/www/index.html.gz")) {
+      AsyncWebServerResponse *response = request->beginResponse(SPIFFS, "/www/index.html.gz", "text/html");
+      response->addHeader("Content-Encoding", "gzip");
+      request->send(response);
+      return;
+    }
+
+    request->send(404, "text/plain", "Not found");
   });
 
   // Start server
