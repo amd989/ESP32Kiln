@@ -15,8 +15,8 @@ export default defineConfig({
   plugins: [
     react(),
     compression({
-      algorithm: "gzip",
-      include: /\.(js|css|html|svg)$/,
+      algorithms: ["gzip"],
+      include: /\.(js|css|html)$/,
       deleteOriginalAssets: true,
     }),
   ],
