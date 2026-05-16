@@ -92,37 +92,66 @@ void send_json(AsyncWebServerRequest *request, int code, const String& json) {
   request->send(code, "application/json", json);
 }
 
+// Escape a string for safe JSON embedding
+String json_escape(const String& src) {
+  String out;
+  out.reserve(src.length());
+  for (unsigned int i = 0; i < src.length(); i++) {
+    char c = src[i];
+    if (c == '"') out += "\\\"";
+    else if (c == '\\') out += "\\\\";
+    else if (c == '\n') out += "\\n";
+    else if (c == '\r') continue;
+    else if (c == '\t') out += "\\t";
+    else out += c;
+  }
+  return out;
+}
+
 /*
 ** REST API Handlers
 */
 
 // POST /api/login
-void handle_login(AsyncWebServerRequest *request) {
-  request->send(400, "application/json", "{\"error\":\"Missing body\"}");
+// Body handler collects data into _tempObject; request handler processes it
+void handle_login_body(AsyncWebServerRequest *request, uint8_t *data, size_t len, size_t index, size_t total) {
+  if (index == 0) {
+    char *buf = (char*)malloc(total + 1);
+    if (buf) { buf[0] = '\0'; request->_tempObject = buf; }
+  }
+  char *buf = (char*)request->_tempObject;
+  if (buf) { memcpy(buf + index, data, len); buf[index + len] = '\0'; }
 }
 
-void handle_login_body(AsyncWebServerRequest *request, uint8_t *data, size_t len, size_t index, size_t total) {
-  String body;
-  for (size_t i = 0; i < len; i++) body += (char)data[i];
+void handle_login(AsyncWebServerRequest *request) {
+  char *body = (char*)request->_tempObject;
+  if (!body) {
+    send_json(request, 400, "{\"error\":\"Missing body\"}");
+    return;
+  }
+
+  String sbody = String(body);
+  free(body);
+  request->_tempObject = NULL;
 
   // Minimal JSON parse for user/pass
   String user = "", pass = "";
   int idx;
 
-  idx = body.indexOf("\"user\"");
+  idx = sbody.indexOf("\"user\"");
   if (idx >= 0) {
-    idx = body.indexOf(":", idx);
-    int q1 = body.indexOf("\"", idx + 1);
-    int q2 = body.indexOf("\"", q1 + 1);
-    if (q1 >= 0 && q2 > q1) user = body.substring(q1 + 1, q2);
+    idx = sbody.indexOf(":", idx);
+    int q1 = sbody.indexOf("\"", idx + 1);
+    int q2 = sbody.indexOf("\"", q1 + 1);
+    if (q1 >= 0 && q2 > q1) user = sbody.substring(q1 + 1, q2);
   }
 
-  idx = body.indexOf("\"pass\"");
+  idx = sbody.indexOf("\"pass\"");
   if (idx >= 0) {
-    idx = body.indexOf(":", idx);
-    int q1 = body.indexOf("\"", idx + 1);
-    int q2 = body.indexOf("\"", q1 + 1);
-    if (q1 >= 0 && q2 > q1) pass = body.substring(q1 + 1, q2);
+    idx = sbody.indexOf(":", idx);
+    int q1 = sbody.indexOf("\"", idx + 1);
+    int q2 = sbody.indexOf("\"", q1 + 1);
+    if (q1 >= 0 && q2 > q1) pass = sbody.substring(q1 + 1, q2);
   }
 
   if (user.equals(String(Prefs[PRF_AUTH_USER].value.str)) &&
@@ -192,6 +221,7 @@ void api_post_preferences(AsyncWebServerRequest *request) {
 
   // Parse each key-value pair from the JSON body
   for (uint16_t a = 1; a < PRF_end; a++) {
+    if (Prefs[a].type == NONE) continue;  // skip uninitialized prefs
     String key = String("\"") + PrefsName[a] + "\"";
     int ki = sbody.indexOf(key);
     if (ki < 0) continue;
@@ -248,9 +278,10 @@ void api_get_programs(AsyncWebServerRequest *request) {
     File f = SPIFFS.open(fpath.c_str(), "r");
     if (f) { desc = f.readStringUntil('\n'); f.close(); }
 
-    json += "{\"name\":\"" + String(Programs_DIR[a].filename) + "\"";
+    desc.trim();
+    json += "{\"name\":\"" + json_escape(String(Programs_DIR[a].filename)) + "\"";
     json += ",\"size\":" + String(Programs_DIR[a].filesize);
-    json += ",\"description\":\"" + desc + "\"}";
+    json += ",\"description\":\"" + json_escape(desc) + "\"}";
   }
   json += "]";
   send_json(request, 200, json);
@@ -413,9 +444,10 @@ void api_get_logs(AsyncWebServerRequest *request) {
       File f = SPIFFS.open(fpath.c_str(), "r");
       if (f) { desc = f.readStringUntil('\n'); f.close(); }
     }
-    json += "{\"name\":\"" + String(Logs_DIR[a].filename) + "\"";
+    desc.trim();
+    json += "{\"name\":\"" + json_escape(String(Logs_DIR[a].filename)) + "\"";
     json += ",\"size\":" + String(Logs_DIR[a].filesize);
-    json += ",\"description\":\"" + desc + "\"}";
+    json += ",\"description\":\"" + json_escape(desc) + "\"}";
   }
   json += "]";
   send_json(request, 200, json);
@@ -488,14 +520,11 @@ void api_get_chart_data(AsyncWebServerRequest *request) {
 
   String json = "{\"program_name\":\"" + String(Program_run_name ? Program_run_name : "") + "\"";
   json += ",\"log_file\":\"" + String(CSVFile ? CSVFile.path() : "") + "\"";
-  json += ",\"points\":[";
+  json += ",\"start_time\":" + String((long)Program_run_start);
 
+  // Setpoint profile from loaded program
+  json += ",\"profile\":[";
   if (Program_run_size > 0) {
-    time_t t;
-    if (Program_run_start) t = Program_run_start;
-    else t = time(NULL);
-
-    // Start point
     uint16_t start_temp = Program_start_temp ? Program_start_temp : (uint16_t)kiln_temp;
     json += "{\"time\":0,\"setpoint\":" + String(start_temp) + "}";
 
@@ -507,8 +536,9 @@ void api_get_chart_data(AsyncWebServerRequest *request) {
       json += ",{\"time\":" + String(elapsed) + ",\"setpoint\":" + String(Program_run[a].temp) + "}";
     }
   }
+  json += "]";
 
-  json += "]}";
+  json += "}";
   send_json(request, 200, json);
 }
 
@@ -613,21 +643,23 @@ void handle_ws_message(AsyncWebSocketClient *client, uint8_t *data, size_t len) 
   bool ok = true;
   String error = "";
 
+  // Don't call program functions directly from AsyncTCP task.
+  // Set a flag that the FreeRTOS program loop picks up safely.
   if (action == "start") {
-    if (Program_run_state == PR_PAUSED) RESUME_Program();
-    else if (Program_run_state == PR_READY) START_Program();
+    if (Program_run_state == PR_PAUSED) ws_pending_cmd = WS_CMD_RESUME;
+    else if (Program_run_state == PR_READY) ws_pending_cmd = WS_CMD_START;
     else { ok = false; error = "No program ready"; }
   } else if (action == "resume") {
-    if (Program_run_state == PR_PAUSED) RESUME_Program();
+    if (Program_run_state == PR_PAUSED) ws_pending_cmd = WS_CMD_RESUME;
     else { ok = false; error = "Not paused"; }
   } else if (action == "pause") {
-    if (Program_run_state == PR_RUNNING) PAUSE_Program();
+    if (Program_run_state == PR_RUNNING) ws_pending_cmd = WS_CMD_PAUSE;
     else { ok = false; error = "Not running"; }
   } else if (action == "stop") {
-    if (Program_run_state == PR_RUNNING || Program_run_state == PR_PAUSED) END_Program();
+    if (Program_run_state == PR_RUNNING || Program_run_state == PR_PAUSED) ws_pending_cmd = WS_CMD_STOP;
     else { ok = false; error = "Not running"; }
   } else if (action == "abort") {
-    ABORT_Program(PR_ERR_USER_ABORT);
+    ws_pending_cmd = WS_CMD_ABORT;
   } else {
     ok = false;
     error = "Unknown action";

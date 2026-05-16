@@ -110,7 +110,7 @@ export const api = {
   getDebug: () => apiFetch<Record<string, unknown>>("/api/debug"),
 
   getChartData: () =>
-    apiFetch<{ points: unknown[]; log_file: string; program_name: string }>(
+    apiFetch<{ profile: unknown[]; log_file: string; program_name: string; start_time: number }>(
       "/api/chart-data"
     ),
 

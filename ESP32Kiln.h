@@ -317,8 +317,8 @@ File CSVFile,LOGFile;
 ** Other stuff
 **
 */
-const char *PVer = "ESP32Kiln v1.7";
-const char *PDate = "2025.07.23";
+const char *PVer = "ESP32Kiln v2.0";
+const char *PDate = "2026.05.15";
 
 // If defined debug - do debug, otherwise comment out all debug lines
 #define DBG if(DEBUG)
@@ -343,10 +343,21 @@ struct Session {
 Session sessions[MAX_SESSIONS];
 
 /*
-** WebSocket push interval
+** WebSocket push interval and command queue
 */
 #define WS_PUSH_INTERVAL_MS 2000
 unsigned long ws_last_push = 0;
+
+// Cross-task command from WebSocket to program loop
+typedef enum {
+  WS_CMD_NONE = 0,
+  WS_CMD_START,
+  WS_CMD_RESUME,
+  WS_CMD_PAUSE,
+  WS_CMD_STOP,
+  WS_CMD_ABORT
+} WS_COMMAND;
+volatile WS_COMMAND ws_pending_cmd = WS_CMD_NONE;
 
 /*
 ** Function defs

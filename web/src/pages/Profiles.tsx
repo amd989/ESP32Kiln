@@ -65,6 +65,8 @@ const Profiles = () => {
           <TableBody>
             {isLoading ? (
               <TableRow><TableCell colSpan={4} className="text-center text-muted-foreground">Loading...</TableCell></TableRow>
+            ) : programs.length === 0 ? (
+              <TableRow><TableCell colSpan={4} className="text-center text-muted-foreground py-8">No programs found. Upload a program file below.</TableCell></TableRow>
             ) : programs.map((p) => (
               <TableRow key={p.name}>
                 <TableCell>

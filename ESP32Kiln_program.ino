@@ -584,6 +584,19 @@ void Program_Loop(void *parameter)
       }
     }
 
+    // Process WebSocket commands in the program task context
+    if (ws_pending_cmd != WS_CMD_NONE) {
+      switch (ws_pending_cmd) {
+        case WS_CMD_START:  START_Program(); break;
+        case WS_CMD_RESUME: RESUME_Program(); break;
+        case WS_CMD_PAUSE:  PAUSE_Program(); break;
+        case WS_CMD_STOP:   END_Program(); break;
+        case WS_CMD_ABORT:  ABORT_Program(PR_ERR_USER_ABORT); break;
+        default: break;
+      }
+      ws_pending_cmd = WS_CMD_NONE;
+    }
+
     // WebSocket periodic push
     ws_loop();
 
