@@ -318,7 +318,7 @@ File CSVFile,LOGFile;
 **
 */
 const char *PVer = "ESP32Kiln v2.0";
-const char *PDate = "2026.05.15";
+const char *PDate = "2026.12.05";
 
 // If defined debug - do debug, otherwise comment out all debug lines
 #define DBG if(DEBUG)
