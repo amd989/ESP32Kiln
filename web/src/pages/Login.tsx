@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "@/contexts/AuthContext";
+import { ApiError } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -22,8 +23,13 @@ const Login = () => {
     try {
       await login(user, pass);
       navigate("/", { replace: true });
-    } catch {
-      setError("Invalid credentials");
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        setError("Invalid credentials");
+      } else {
+        const detail = err instanceof ApiError ? `HTTP ${err.status}` : "no response";
+        setError(`Can't reach the kiln (${detail})`);
+      }
     } finally {
       setLoading(false);
     }

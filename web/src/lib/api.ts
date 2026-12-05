@@ -16,6 +16,13 @@ export function isAuthenticated(): boolean {
   return getToken() !== null;
 }
 
+export class ApiError extends Error {
+  constructor(public status: number, message: string) {
+    super(message);
+    this.name = "ApiError";
+  }
+}
+
 async function apiFetch<T>(
   path: string,
   options: RequestInit = {}
@@ -39,15 +46,15 @@ async function apiFetch<T>(
 
   const res = await fetch(`${BASE_URL}${path}`, { ...options, headers });
 
-  if (res.status === 401) {
+  if (res.status === 401 && path !== "/api/login") {
     clearToken();
     window.location.href = "/login";
-    throw new Error("Unauthorized");
+    throw new ApiError(401, "Unauthorized");
   }
 
   if (!res.ok) {
     const text = await res.text();
-    throw new Error(text || `HTTP ${res.status}`);
+    throw new ApiError(res.status, text || `HTTP ${res.status}`);
   }
 
   const contentType = res.headers.get("Content-Type") || "";
