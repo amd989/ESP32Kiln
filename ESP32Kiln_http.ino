@@ -514,6 +514,43 @@ void api_get_debug(AsyncWebServerRequest *request) {
   send_json(request, 200, json);
 }
 
+// GET /api/lcd-screenshot
+// Last frame sent to the LCD as an ASCII PBM (P1) image: header, then one line of 0/1 per row
+void api_get_lcd_screenshot(AsyncWebServerRequest *request) {
+  if (!api_auth(request)) return;
+
+  uint8_t frame[LCD_SNAPSHOT_SIZE];
+  uint8_t tw, th;
+  bool valid;
+
+  portENTER_CRITICAL(&LCD_snapshot_mux);
+  valid = LCD_snapshot_valid;
+  tw = LCD_snapshot_tw;
+  th = LCD_snapshot_th;
+  if (valid) memcpy(frame, LCD_snapshot, sizeof(frame));
+  portEXIT_CRITICAL(&LCD_snapshot_mux);
+
+  uint16_t w = (uint16_t)tw * 8, h = (uint16_t)th * 8;
+  if (!valid || w == 0 || w > 256) {
+    send_json(request, 503, "{\"error\":\"No LCD frame available\"}");
+    return;
+  }
+
+  AsyncResponseStream *response = request->beginResponseStream("image/x-portable-bitmap", (size_t)(w + 1) * h + 16);
+  response->addHeader("Cache-Control", "no-store");
+  response->printf("P1\n%u %u\n", w, h);
+
+  char row[257];
+  for (uint16_t y = 0; y < h; y++) {
+    for (uint16_t x = 0; x < w; x++) {
+      row[x] = u8x8_capture_get_pixel_2(x, y, frame, tw) ? '1' : '0';
+    }
+    row[w] = '\n';
+    response->write((const uint8_t*)row, w + 1);
+  }
+  request->send(response);
+}
+
 // GET /api/chart-data
 void api_get_chart_data(AsyncWebServerRequest *request) {
   if (!api_auth(request)) return;
@@ -739,6 +776,9 @@ void SETUP_WebServer(void) {
 
   // API: Chart data
   server.on("/api/chart-data", HTTP_GET, api_get_chart_data);
+
+  // API: LCD screenshot
+  server.on("/api/lcd-screenshot", HTTP_GET, api_get_lcd_screenshot);
 
   // API: Flash firmware
   server.on("/api/flash", HTTP_POST,
