@@ -343,6 +343,17 @@ struct Session {
 Session sessions[MAX_SESSIONS];
 
 /*
+** LCD screenshot: copy of the last frame sent to the display (GET /api/lcd-screenshot)
+** 1 KiB covers the 128x64 ST7920 full buffer; guarded by a spinlock because the
+** LCD code and the async web server run on different tasks
+*/
+#define LCD_SNAPSHOT_SIZE 1024
+uint8_t LCD_snapshot[LCD_SNAPSHOT_SIZE];
+uint8_t LCD_snapshot_tw = 0, LCD_snapshot_th = 0;  // buffer size in 8x8 tiles
+bool LCD_snapshot_valid = false;
+portMUX_TYPE LCD_snapshot_mux = portMUX_INITIALIZER_UNLOCKED;
+
+/*
 ** WebSocket push interval and command queue
 */
 #define WS_PUSH_INTERVAL_MS 2000

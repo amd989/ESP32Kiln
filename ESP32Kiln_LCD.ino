@@ -29,6 +29,24 @@
 //U8G2_ST7920_128X64_F_SW_SPI u8g2(U8G2_R2, /* clock=*/ LCD_CLOCK, /* data=*/ LCD_DATA, /* CS=*/ LCD_CS, /* reset=*/ LCD_RESET);
 U8G2_ST7920_128X64_F_HW_SPI u8g2(U8G2_R0, /* CS=*/ LCD_CS, /* reset=*/ LCD_RESET);
 
+// Send the frame buffer to the LCD and keep a copy of it for GET /api/lcd-screenshot,
+// so a screenshot always shows the last complete frame, never one being drawn
+//
+void LCD_sendBuffer(){
+  u8g2.sendBuffer();
+
+  uint8_t tw=u8g2.getBufferTileWidth(), th=u8g2.getBufferTileHeight();
+  size_t len=(size_t)tw*th*8;
+  if(len>sizeof(LCD_snapshot)) return;
+
+  portENTER_CRITICAL(&LCD_snapshot_mux);
+  memcpy(LCD_snapshot,u8g2.getBufferPtr(),len);
+  LCD_snapshot_tw=tw;
+  LCD_snapshot_th=th;
+  LCD_snapshot_valid=true;
+  portEXIT_CRITICAL(&LCD_snapshot_mux);
+}
+
 
 /*
 ** Helping functions
@@ -67,7 +85,7 @@ void load_msg(char msg[MAX_CHARS_PL]){
   u8g2.drawBox(3, 31, 121, 22);
   u8g2.setDrawColor(1);
   u8g2.drawStr(10,45,msg);
-  u8g2.sendBuffer();
+  LCD_sendBuffer();
 }
 
 
@@ -201,7 +219,7 @@ static int what=0;
   sprintf(msg,"Abort");
   DrawMenuEl(msg,y,2,2,(what==4));
   
-  u8g2.sendBuffer();
+  LCD_sendBuffer();
 }
 
 
@@ -260,7 +278,7 @@ char msg[MAX_CHARS_PL];
     }
   }
 
-  u8g2.sendBuffer();
+  LCD_sendBuffer();
 
   // If we are running - do the inverse part of graph
   if(Program_run_state==PR_RUNNING || Program_run_state==PR_PAUSED){
@@ -273,7 +291,7 @@ char msg[MAX_CHARS_PL];
     DBG dbgLog(LOG_DEBUG,"[LCD] Redrawing box on graph width:%.2f fullt:%d currt:%d prop:%f\n",(float)((SCREEN_W-2)*prop),fullt,currt,prop);
     u8g2.drawBox(2,1,(int)((SCREEN_W-2)*prop),SCREEN_H-2);
     u8g2.setDrawColor(1);
-    u8g2.sendBuffer();
+    LCD_sendBuffer();
   }
 }
 
@@ -373,7 +391,7 @@ struct tm timeinfo,*tmm;
   else sprintf(msg,"Stp:0/%d r/d Ht:0%% Cse:%.0fC",Program_run_size,case_temp);
   u8g2.drawStr(x,y+=chh-1,msg);
   
-  u8g2.sendBuffer();
+  LCD_sendBuffer();
 }
 
 
@@ -396,7 +414,7 @@ char sname[40];
     sprintf(sname,"please load program");
     u8g2.drawStr(8,45,sname);
     u8g2.drawFrame(0,0,SCREEN_W,SCREEN_H);
-    u8g2.sendBuffer();
+    LCD_sendBuffer();
   }
 }
 
@@ -437,7 +455,7 @@ uint8_t chh,center=5;
   }
   
   u8g2.drawFrame(0,0,SCREEN_W,SCREEN_H);
-  u8g2.sendBuffer();          // transfer internal memory to the display 
+  LCD_sendBuffer();          // transfer internal memory to the display 
 }
 
 
@@ -480,7 +498,7 @@ char msg[MAX_CHARS_PL];
   }
 
   u8g2.drawFrame(0,0,SCREEN_W,SCREEN_H);
-  u8g2.sendBuffer();
+  LCD_sendBuffer();
 }
 
 
@@ -512,7 +530,7 @@ static boolean yes=false;
       if(Erase_program_file()){  // removed
         DBG Serial.println(" Program removed!");
         u8g2.drawStr(x,y+2,"File deleted!");
-        u8g2.sendBuffer();
+        LCD_sendBuffer();
         u8g2.clearBuffer();
       }
       Cleanup_program();
@@ -544,7 +562,7 @@ static boolean yes=false;
     u8g2.drawStr(x+half+5,y,"Yes");
     u8g2.setDrawColor(1);
   }
-  u8g2.sendBuffer();
+  LCD_sendBuffer();
 }
 
 
@@ -578,7 +596,7 @@ char msg[MAX_CHARS_PL];
     sprintf(msg,"%d t:%4d T:%3d D:%3d",a+1,Program[a].temp,Program[a].togo,Program[a].dwell);
     u8g2.drawStr(x,y+=chh,msg);
   }
-  u8g2.sendBuffer();
+  LCD_sendBuffer();
 }
 
 
@@ -639,7 +657,7 @@ char msg[125],rest[125];  // this should be 5 lines with 125 chars..  it should 
         sprintf(msg,"Error: %d",err);
         u8g2.drawStr(x,y+=chh,msg);
         u8g2.drawFrame(0,0,SCREEN_W,SCREEN_H);
-        u8g2.sendBuffer();
+        LCD_sendBuffer();
         return;
       }else prog_menu=0;
 
@@ -682,7 +700,7 @@ char msg[125],rest[125];  // this should be 5 lines with 125 chars..  it should 
       
     // If user wants to delete program - ask about it
     if(load_prg==2 && prog_menu==P_DELETE) LCD_Display_program_delete();
-    else u8g2.sendBuffer();
+    else LCD_sendBuffer();
   }
 }
 
@@ -823,7 +841,7 @@ char msg[100];
   DrawMenuEl(msg,y,3,3,(what==12));
   
   // and now submenu
-  u8g2.sendBuffer();
+  LCD_sendBuffer();
 }
 
 
@@ -874,7 +892,7 @@ struct tm timeinfo;
   else sprintf(msg,"Failed to acquire time");
   u8g2.drawStr(x,y+=chh,msg);
 
-  u8g2.sendBuffer();          // transfer internal memory to the display 
+  LCD_sendBuffer();          // transfer internal memory to the display 
 }
 
 
@@ -915,7 +933,7 @@ char msg[MAX_CHARS_PL*2],rest[MAX_CHARS_PL];
       if(y<SCREEN_H-4) u8g2.drawStr(x,y,rest);
     }else u8g2.drawStr(x,y+=chh,msg);
   }
-  u8g2.sendBuffer();  
+  LCD_sendBuffer();  
 }
 
 
@@ -932,7 +950,7 @@ void LCD_Display_about(){
   u8g2.drawStr(8,55,"alejandro.md");
   u8g2.drawFrame(2,2,SCREEN_W-4,SCREEN_H-4);
   u8g2.drawFrame(0,0,SCREEN_W,SCREEN_H);
-  u8g2.sendBuffer();
+  LCD_sendBuffer();
 }
 
 
@@ -990,7 +1008,7 @@ boolean is_calibrating=(Program_run_state==PR_CALIBRATE);
     u8g2.drawStr(x+half+5,y,"Yes");
     u8g2.setDrawColor(1);
   }
-  u8g2.sendBuffer();
+  LCD_sendBuffer();
 }
 
 
@@ -1003,7 +1021,7 @@ void Restart_ESP(){
   u8g2.setFont(FONT7);
   u8g2.drawStr(18,45,"is restarting...");
   u8g2.drawFrame(0,0,SCREEN_W,SCREEN_H);
-  u8g2.sendBuffer();
+  LCD_sendBuffer();
   delay(1000);
   ESP.restart();
 }
@@ -1018,7 +1036,7 @@ void LCD_Reconect_WiFi(){
   u8g2.clearBuffer();
   u8g2.setFont(FONT8);
   u8g2.drawFrame(0,0,SCREEN_W,SCREEN_H);
-  u8g2.sendBuffer();
+  LCD_sendBuffer();
   if(!Prefs[PRF_WIFI_MODE].value.uint8){
     strcpy(msg," WiFi is disabled!");
     load_msg(msg);
@@ -1060,7 +1078,7 @@ void Setup_LCD(void) {
   u8g2.drawStr(38,45,"starting...");
   u8g2.drawFrame(2,2,123,59);
   u8g2.drawFrame(0,0,127,63);
-  u8g2.sendBuffer();          // transfer internal memory to the display
+  LCD_sendBuffer();          // transfer internal memory to the display
   delay(500);
   
 }
