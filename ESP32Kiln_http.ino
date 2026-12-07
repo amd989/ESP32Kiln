@@ -1,5 +1,5 @@
 /*
-** HTTP functions
+** HTTP functions - REST API, WebSocket, and Session Auth
 **
 */
 #include <soc/efuse_reg.h>
@@ -8,696 +8,544 @@
 #include <U8g2lib.h>
 #include <Update.h>
 
-// Other variables
-//
-String template_str;  // Stores template pareser output
-char *Errors;         // pointer to string if there are some errors during POST
-
-//flag to use from web update to reboot the ESP
+// Flag to use from web update to reboot the ESP
 bool shouldReboot = false;
 
-// Create AsyncWebServer object on port 80
+// Create AsyncWebServer and WebSocket
 AsyncWebServer server(80);
-
+AsyncWebSocket ws("/ws");
 
 /*
-** Core/main HTTP functions
-**
+** Session Token Authentication
 */
 
-// Template preprocessor for preferences - preferences.html
-//
-String Preferences_parser(const String& var){
-
-      if(var=="WiFi_SSID") return String(Prefs[PRF_WIFI_SSID].value.str);
- else if(var=="WiFi_Password") return String(Prefs[PRF_WIFI_PASS].value.str);
- else if(var=="WiFi_Mode0" && Prefs[PRF_WIFI_MODE].value.uint8==0) return "checked";
- else if(var=="WiFi_Mode1" && Prefs[PRF_WIFI_MODE].value.uint8==1) return "checked";
- else if(var=="WiFi_Mode2" && Prefs[PRF_WIFI_MODE].value.uint8==2) return "checked";
- else if(var=="WiFi_Mode3" && Prefs[PRF_WIFI_MODE].value.uint8==3) return "checked";
- else if(var=="WiFi_Retry_cnt") return String(Prefs[PRF_WIFI_RETRY_CNT].value.uint8);
-
- else if(var=="HTTP_Local_JS0" && Prefs[PRF_HTTP_JS_LOCAL].value.uint8==0) return "checked";
- else if(var=="HTTP_Local_JS1" && Prefs[PRF_HTTP_JS_LOCAL].value.uint8==1) return "checked";
- 
- else if(var=="Auth_Username") return String(Prefs[PRF_AUTH_USER].value.str);
- else if(var=="Auth_Password") return String(Prefs[PRF_AUTH_PASS].value.str);
- 
- else if(var=="NTP_Server1") return String(Prefs[PRF_NTPSERVER1].value.str);
- else if(var=="NTP_Server2") return String(Prefs[PRF_NTPSERVER2].value.str);
- else if(var=="NTP_Server3") return String(Prefs[PRF_NTPSERVER3].value.str);
- else if(var=="GMT_Offset_sec") return String(Prefs[PRF_GMT_OFFSET].value.int16);
- else if(var=="Daylight_Offset_sec") return String(Prefs[PRF_DAYLIGHT_OFFSET].value.int16);
- else if(var=="Initial_Date") return String(Prefs[PRF_INIT_DATE].value.str);
- else if(var=="Initial_Time") return String(Prefs[PRF_INIT_TIME].value.str);
- 
- else if(var=="MIN_Temperature") return String(Prefs[PRF_MIN_TEMP].value.uint8);
- else if(var=="MAX_Temperature") return String(Prefs[PRF_MAX_TEMP].value.uint16);
- else if(var=="MAX_Housing_Temperature") return String(Prefs[PRF_MAX_HOUSING_TEMP].value.uint16);
- else if(var=="Alarm_Timeout") return String(Prefs[PRF_ALARM_TIMEOUT].value.uint16);
- else if(var=="MAX31855_Error_Grace_Count") return String(Prefs[PRF_ERROR_GRACE_COUNT].value.uint8);
-
- else if(var=="PID_Algorithm") return String(Prefs[PRF_PID_ALGORITHM].value.uint16);
- else if(var=="PID_Window") return String(Prefs[PRF_PID_WINDOW].value.uint16);
- else if(var=="PID_Measure_Interval") return String(Prefs[PRF_PID_MEASURE_INTERVAL].value.uint16);
- else if(var=="PID_Kp") return String(Prefs[PRF_PID_KP].value.vfloat);
- else if(var=="PID_Ki") return String(Prefs[PRF_PID_KI].value.vfloat);
- else if(var=="PID_Kd") return String(Prefs[PRF_PID_KD].value.vfloat);
- else if(var=="PID_POE0" && Prefs[PRF_PID_POE].value.uint8==0) return "checked";
- else if(var=="PID_POE1" && Prefs[PRF_PID_POE].value.uint8==1) return "checked";
- else if(var=="PID_Temp_Threshold") return String(Prefs[PRF_PID_TEMP_THRESHOLD].value.int16);
- 
- else if(var=="LOG_Window") return String(Prefs[PRF_LOG_WINDOW].value.uint16);
- else if(var=="LOG_Files_Limit") return String(Prefs[PRF_LOG_LIMIT].value.uint16);
-
- else if(var=="DBG_Serial0" && Prefs[PRF_DBG_SERIAL].value.uint8==0) return "selected";
- else if(var=="DBG_Serial1" && Prefs[PRF_DBG_SERIAL].value.uint8==1) return "selected";
- else if(var=="DBG_Syslog0" && Prefs[PRF_DBG_SYSLOG].value.uint8==0) return "selected";
- else if(var=="DBG_Syslog1" && Prefs[PRF_DBG_SYSLOG].value.uint8==1) return "selected";
- else if(var=="DBG_Syslog_Port") return String(Prefs[PRF_SYSLOG_PORT].value.uint16);
- else if(var=="DBG_Syslog_Srv") return String(Prefs[PRF_SYSLOG_SRV].value.str);
-
- else if(var=="ERRORS" && Errors){
-  String out="<div class=error> There where errors: "+String(Errors)+"</div>";
-  DBG dbgLog(LOG_ERR,"[HTTP] Errors pointer1:%p\n",Errors);
-  free(Errors);Errors=NULL;
-  return out;
- }
- return String();
+void init_sessions() {
+  for (int i = 0; i < MAX_SESSIONS; i++) {
+    sessions[i].active = false;
+    sessions[i].token[0] = '\0';
+    sessions[i].last_active = 0;
+  }
 }
 
-
-// Template preprocessor for debug screen - debug_board.html
-//
-String Debug_ESP32(const String& var){
-
- //return String();
-
- // Main chip parameters
- //
- if(var=="CHIP_ID"){
-   uint64_t chipid;
-   char tmp[14];
-   chipid=ESP.getEfuseMac();//The chip ID is essentially its MAC address(length: 6 bytes).
-   sprintf(tmp,"%04X%08X",(uint16_t)(chipid>>32),(uint32_t)chipid);
-   DBG dbgLog(LOG_INFO,"[HTTP] Chip id: %s\n",tmp);
-   return String(tmp);
- }else if (var=="SDK_VERSION") return String(ESP.getSdkVersion());
- else if (var=="CPU_FREQ") return String(ESP.getCpuFreqMHz());
- else if (var=="CHIP_REV") return String(ESP.getChipRevision());
- else if (var=="CHIP_MODEL") return String(ESP.getChipModel());
- else if (var=="CHIP_CORES") return String(ESP.getChipCores());
- else if (var=="CHIP_REVF") return String(REG_READ(EFUSE_BLK0_RDATA3_REG) >> 15, BIN);
- else if (var=="MAC_ADDRESS") return String(WiFi.macAddress());
- // SPI Flash RAM parameters
- //
- else if (var=="SFLASH_RAM"){
-   float flashChipSize = (float)ESP.getFlashChipSize() / 1024.0 / 1024.0;
-   DBG dbgLog(LOG_INFO,"[HTTP] flashChipSize: %f\n",flashChipSize);
-   return String(flashChipSize);
- }else if (var=="FLASH_FREQ"){
-   float flashFreq = (float)ESP.getFlashChipSpeed() / 1000.0 / 1000.0;
-   DBG dbgLog(LOG_INFO,"[HTTP] flashFreq: %f\n",flashFreq);
-   return String(flashFreq);
- }else if (var=="SKETCH_SIZE"){
-   float sketchSize = (float)ESP.getSketchSize() / 1024;
-   DBG dbgLog(LOG_INFO,"[HTTP] sketchSize: %f\n",sketchSize);
-   return String(sketchSize);
- }else if (var=="SKETCH_TOTAL"){ // There is an error in ESP framework that shows Total space as freespace - wrong name for the function
-   float freeSketchSpace = (float)ESP.getFreeSketchSpace() / 1024;
-   DBG dbgLog(LOG_INFO,"[HTTP] freeSketchSpace: %f\n",freeSketchSpace);
-   return String(freeSketchSpace);
- }else if (var=="FLASH_MODE"){
-   String mode;
-   FlashMode_t fMode = (FlashMode_t)ESP.getFlashChipMode();
-   if(fMode==FM_QIO) mode="QIO (0) Quad I/O - Fastest";
-   else if(fMode==FM_QOUT) mode="QOUT (1) Quad Output - 15% slower than QIO";
-   else if(fMode==FM_DIO) mode="DIO (2) Dual I/O - 45% slower than QIO";
-   else if(fMode==FM_DOUT) mode="DOUT (3) Dual Output - 50% slower than QIO";
-   else if(fMode==FM_FAST_READ) mode="FAST_READ (4)";
-   else if(fMode==FM_SLOW_READ) mode="SLOW_READ (5)";
-   else mode="Unknown";
-   DBG dbgLog(LOG_DEBUG,"flashChipMode: %s\n",mode.c_str());
-   DBG dbgLog(LOG_DEBUG,"flashChipMode: %d\n",(byte)fMode);
-   return String(mode);
- }
- // PSRAM parameters
- //
- else if (var=="TOTAL_PSRAM"){
-   float psramSize = (float)ESP.getPsramSize() / 1024;
-   DBG dbgLog(LOG_INFO,"[HTTP] psramSize: %f\n",psramSize);
-   return String(psramSize);
- }else if (var=="FREE_PSRAM"){
-   float freePsram = (float)ESP.getFreePsram() / 1024;
-   DBG dbgLog(LOG_DEBUG,"[HTTP] freePsram: %f\n",freePsram);
-   return String(freePsram);
- }else if (var=="SMALEST_PSRAM"){
-   float minFreePsram = (float)ESP.getMinFreePsram() / 1024;
-   DBG dbgLog(LOG_DEBUG,"[HTTP] minFreePsram: %f\n",minFreePsram);
-   return String(minFreePsram);
- }else if (var=="LARGEST_PSRAM"){
-   float maxAllocPsram = (float)ESP.getMaxAllocPsram() / 1024;
-   DBG dbgLog(LOG_DEBUG,"[HTTP] maxAllocPsram: %f\n",maxAllocPsram);
-   return String(maxAllocPsram);
- }
- // RAM parameters
- //
- else if (var=="TOTAL_HEAP"){
-   float heapSize = (float)ESP.getHeapSize() / 1024;
-   DBG dbgLog(LOG_DEBUG,"[HTTP] heapSize: %f\n",heapSize);
-   return String(heapSize);
- }else if (var=="FREE_HEAP"){
-   float freeHeap = (float)ESP.getFreeHeap() / 1024;
-   DBG dbgLog(LOG_DEBUG,"[HTTP] freeHeap: %f\n",freeHeap);
-   return String(freeHeap);
- }else if (var=="SMALEST_HEAP"){
-   float minFreeHeap = (float)ESP.getMinFreeHeap() / 1024;
-   DBG dbgLog(LOG_DEBUG,"[HTTP] minFreeHeap: %f\n",minFreeHeap);
-   return String(minFreeHeap);
- }else if (var=="LARGEST_HEAP"){
-   float maxAllocHeap = (float)ESP.getMaxAllocHeap() / 1024;
-   DBG dbgLog(LOG_DEBUG,"[HTTP] maxAllocHeap: %f\n",maxAllocHeap);
-   return String(maxAllocHeap);
- }
- // SPIFFS parameters
- //
- else if (var=="TOTAL_KB"){
-   float fileTotalKB = (float)SPIFFS.totalBytes() / 1024.0;
-   return String(fileTotalKB);
- }
- else if (var=="USED_KB"){
-   float fileUsedKB = (float)SPIFFS.usedBytes() / 1024.0;
-   return String(fileUsedKB);
- }
- else return String();
- 
- DBG return String();
+void generate_token(char *buf) {
+  const char hex[] = "0123456789abcdef";
+  for (int i = 0; i < TOKEN_LENGTH; i++) {
+    buf[i] = hex[esp_random() % 16];
+  }
+  buf[TOKEN_LENGTH] = '\0';
 }
 
-
-// Generates kiln programs index - /programs/index.html
-//
-void Generate_INDEX(){
-String tmp;
-template_str=String();
-
-  File index,tmpf,file;
-
-  if(Load_programs_dir()) return; // can't load directory
-
-  // Open index for writting
-  tmp=String(PRG_Directory)+String("/index.html");
-  if(!(index = SPIFFS.open(tmp.c_str(), "w"))){
-    DBG dbgLog(LOG_DEBUG,"[HTTP] Failed to open for writing index.html\n");
-    return;
-  }
-
-  // Copy index head
-  if(tmpf=SPIFFS.open("/prog_beg.txt", "r")){
-    DBG dbgLog(LOG_DEBUG,"[HTTP] Head of index - copying...\n");
-    tmp=tmpf.readString();
-    //DBG Serial.println(tmp);
-    index.print(tmp);
-    tmpf.close();
-  }
-
-  for(uint16_t a=0; a<Programs_DIR_size; a++){
-    tmp=String(PRG_Directory)+String("/")+String(Programs_DIR[a].filename);
-    
-    template_str += "<tr><td><i class=\"bi bi-filetype-txt text-primary\" style=\"font-size: 1.2rem;\"></i></td>";
-    template_str += "<td><a href=\""+tmp+"\" target=\"_blank\">"+String(Programs_DIR[a].filename)+"</a></td>";  
-    template_str += "<td>"+String(Programs_DIR[a].filesize)+"</td>";
-    if(file=SPIFFS.open(tmp.c_str(),"r")){
-      template_str += "<td>"+file.readStringUntil('\n')+"</td>";
-      file.close();
-    }else template_str += "<td> Error opening file to read description </td>";
-    template_str += "<td><a href=/load.html?prog_name="+String(Programs_DIR[a].filename)+">load</a></td>";
-    template_str += "<td><a href=/delete.html?prog_name="+String(Programs_DIR[a].filename)+">delete</a></td>";
-    template_str += "</tr>\n";
-  }
-
-  DBG Serial.print(template_str);
-  index.print(template_str);
-  // Copy end of the index template
-  if(tmpf=SPIFFS.open("/prog_end.txt", "r")){
-    DBG dbgLog(LOG_DEBUG,"[HTTP] End of index - copying...\n");
-    tmp=tmpf.readString();
-    //DBG Serial.println(tmp);
-    index.print(tmp);
-    tmpf.close();
-  }
-  index.flush();
-  index.close(); 
-}
-
-
-// Generates kiln logs index - /logs.html
-//
-void Generate_LOGS_INDEX(){
-String tmp;
-template_str=String();
-
-  File index,tmpf,file;
-
-  if(Load_LOGS_Dir()) return; // can't load directory
-
-  // Open index for writting
-  tmp=String(LOG_Directory)+String("/index.html");
-  if(!(index = SPIFFS.open(tmp.c_str(), "w"))){
-    DBG dbgLog(LOG_DEBUG,"[HTTP] Failed to open for writing log/index.html\n");
-    return;
-  }
-
-  // Copy index head
-  if(tmpf=SPIFFS.open("/logs_beg.txt", "r")){
-    DBG dbgLog(LOG_DEBUG,"[HTTP] Head of logs - copying...\n");
-    tmp=tmpf.readString();
-    //DBG Serial.println(tmp);
-    index.print(tmp);
-    tmpf.close();
-  }
-
-  for(uint16_t a=0; a<Logs_DIR_size; a++){
-    //vTaskDelay(50);  // give some time to other processes - watchdog was tripping here often
-    tmp=String(LOG_Directory)+String("/")+String(Logs_DIR[a].filename);
-    
-    template_str += "<td><a href=\""+tmp+"\" target=\"_blank\">"+String(Logs_DIR[a].filename)+"</a></td>";  
-    template_str += "<td>"+String(Logs_DIR[a].filesize)+"</td>";
-    if(tmp.lastIndexOf(".log")>0 && (file=SPIFFS.open(tmp.c_str(),"r"))){
-      template_str += "<td>"+file.readStringUntil('\n')+"</td>";
-      file.close();
-    }else template_str += "<td>  </td>";
-    template_str += "</tr>\n";
-    //DBG Serial.print(template_str);
-    index.print(template_str);
-    template_str=String();
-  }
-
-  // Copy end of the index template
-  if(tmpf=SPIFFS.open("/logs_end.txt", "r")){
-    DBG dbgLog(LOG_DEBUG,"[HTTP] End of log index - copying...\n");
-    tmp=tmpf.readString();
-    //DBG Serial.println(tmp);
-    index.print(tmp);
-    tmpf.close();
-  }
-  index.flush();
-  index.close(); 
-}
-
-
-// Template preprocessor for chart.js
-//
-String Chart_parser(const String& var) {
-String tmp;
-time_t current_time;
-char *str;
-
-  tmp=String();
-  if(Program_run_start) current_time=Program_run_start;
-  else current_time=time(NULL);
-
-  if(var == "CHART_DATA" && Program_run_size>0){
-    str=ctime(&current_time);str[strlen(str)-1]='\0';  // Dont know why - probably error, but ctime returns string with new line char and tab - so we cut it off
-    tmp+="{x:'"+String(str)+"'";
-    if(Program_start_temp) tmp+=",y:"+String(Program_start_temp)+"},";
-    else tmp+=",y:"+String(kiln_temp)+"},";
-    for(uint16_t a=0;a<Program_run_size;a++){
-       if(a>0) tmp+=",";
-       current_time+=Program_run[a].togo*60;
-       str=ctime(&current_time);str[strlen(str)-1]='\0';  // Dont know why - probably error, but ctime returns string with new line char and tab - so we cut the tab
-       //DBG Serial.printf("Seconds:%d \t Parsed:'%s'\n",current_time,str);
-       tmp+="{x:'"+String(str)+"'";
-       tmp+=",y:"+String(Program_run[a].temp)+"},";
-       current_time+=Program_run[a].dwell*60;
-       str=ctime(&current_time);str[strlen(str)-1]='\0';
-       tmp+="{x:'"+String(str)+"'";
-       tmp+=",y:"+String(Program_run[a].temp)+"}";
+// Create a new session, returns token pointer or NULL if full
+const char* create_session() {
+  unsigned long now_ms = millis();
+  // Expire old sessions first
+  for (int i = 0; i < MAX_SESSIONS; i++) {
+    if (sessions[i].active && (now_ms - sessions[i].last_active > SESSION_TIMEOUT_MS)) {
+      sessions[i].active = false;
     }
-    return tmp;
-  }else if(var == "LOG_FILE"){
-    if(CSVFile) return CSVFile.path();
-    else return String("/logs/test.csv");
-  }else if(var == "PROGRAM_NAME"){
-    return String(Program_run_name);
-  }else if(var == "CONFIG"){        // if we have log fie to show - show it on graph, otherwise show just program graph
-    if(CSVFile) return String("config_with");
-    else return String("config_without");
   }
-  return String();
+  // Find free slot
+  for (int i = 0; i < MAX_SESSIONS; i++) {
+    if (!sessions[i].active) {
+      generate_token(sessions[i].token);
+      sessions[i].last_active = now_ms;
+      sessions[i].active = true;
+      DBG dbgLog(LOG_INFO, "[HTTP] Created session %d\n", i);
+      return sessions[i].token;
+    }
+  }
+  return NULL;
 }
 
-
-// Template preprocessor for Home - index.html, about and perhaps others
-//
-String About_parser(const String& var) {
-String tmp;
-
-  template_str=String();
-  DBG dbgLog(LOG_DEBUG,var.c_str());
-  if (var == "VERSION"){
-    template_str+=PVer;
-    template_str+=" ";
-    template_str+=PDate;
+// Validate token, returns true if valid (and refreshes last_active)
+bool validate_token(const char *token) {
+  if (!token || strlen(token) != TOKEN_LENGTH) return false;
+  unsigned long now_ms = millis();
+  for (int i = 0; i < MAX_SESSIONS; i++) {
+    if (sessions[i].active && strcmp(sessions[i].token, token) == 0) {
+      if (now_ms - sessions[i].last_active > SESSION_TIMEOUT_MS) {
+        sessions[i].active = false;
+        return false;
+      }
+      sessions[i].last_active = now_ms;
+      return true;
+    }
   }
-  
-  DBG dbgLog(LOG_DEBUG,template_str.c_str());
-  return template_str;
+  return false;
 }
 
+// Extract Bearer token from request, validate it
+bool api_auth(AsyncWebServerRequest *request) {
+  if (request->hasHeader("Authorization")) {
+    String auth = request->header("Authorization");
+    if (auth.startsWith("Bearer ")) {
+      String token = auth.substring(7);
+      if (validate_token(token.c_str())) return true;
+    }
+  }
+  request->send(401, "application/json", "{\"error\":\"Unauthorized\"}");
+  return false;
+}
 
-// Manages new program upload
-// Abort if file too big or contains not allowed characters
-void handleUpload(AsyncWebServerRequest *request, String filename, size_t index, uint8_t *data, size_t len, bool final){
-static File newFile;
-static boolean abort=false;
-String tmp=String(PRG_Directory);
+// Send JSON response helper
+void send_json(AsyncWebServerRequest *request, int code, const String& json) {
+  request->send(code, "application/json", json);
+}
 
+// Escape a string for safe JSON embedding
+String json_escape(const String& src) {
+  String out;
+  out.reserve(src.length());
+  for (unsigned int i = 0; i < src.length(); i++) {
+    char c = src[i];
+    if (c == '"') out += "\\\"";
+    else if (c == '\\') out += "\\\\";
+    else if (c == '\n') out += "\\n";
+    else if (c == '\r') continue;
+    else if (c == '\t') out += "\\t";
+    else out += c;
+  }
+  return out;
+}
 
+/*
+** REST API Handlers
+*/
+
+// POST /api/login
+// Body handler collects data into _tempObject; request handler processes it
+void handle_login_body(AsyncWebServerRequest *request, uint8_t *data, size_t len, size_t index, size_t total) {
+  if (index == 0) {
+    char *buf = (char*)malloc(total + 1);
+    if (buf) { buf[0] = '\0'; request->_tempObject = buf; }
+  }
+  char *buf = (char*)request->_tempObject;
+  if (buf) { memcpy(buf + index, data, len); buf[index + len] = '\0'; }
+}
+
+void handle_login(AsyncWebServerRequest *request) {
+  char *body = (char*)request->_tempObject;
+  if (!body) {
+    send_json(request, 400, "{\"error\":\"Missing body\"}");
+    return;
+  }
+
+  String sbody = String(body);
+  free(body);
+  request->_tempObject = NULL;
+
+  // Minimal JSON parse for user/pass
+  String user = "", pass = "";
+  int idx;
+
+  idx = sbody.indexOf("\"user\"");
+  if (idx >= 0) {
+    idx = sbody.indexOf(":", idx);
+    int q1 = sbody.indexOf("\"", idx + 1);
+    int q2 = sbody.indexOf("\"", q1 + 1);
+    if (q1 >= 0 && q2 > q1) user = sbody.substring(q1 + 1, q2);
+  }
+
+  idx = sbody.indexOf("\"pass\"");
+  if (idx >= 0) {
+    idx = sbody.indexOf(":", idx);
+    int q1 = sbody.indexOf("\"", idx + 1);
+    int q2 = sbody.indexOf("\"", q1 + 1);
+    if (q1 >= 0 && q2 > q1) pass = sbody.substring(q1 + 1, q2);
+  }
+
+  if (user.equals(String(Prefs[PRF_AUTH_USER].value.str)) &&
+      pass.equals(String(Prefs[PRF_AUTH_PASS].value.str))) {
+    const char *token = create_session();
+    if (token) {
+      send_json(request, 200, String("{\"token\":\"") + token + "\"}");
+    } else {
+      send_json(request, 503, "{\"error\":\"Too many sessions\"}");
+    }
+  } else {
+    send_json(request, 401, "{\"error\":\"Invalid credentials\"}");
+  }
+}
+
+// GET /api/preferences
+void api_get_preferences(AsyncWebServerRequest *request) {
+  if (!api_auth(request)) return;
+
+  String json = "{";
+  for (uint16_t a = 1; a < PRF_end; a++) {
+    if (a > 1) json += ",";
+    json += "\"" + String(PrefsName[a]) + "\":";
+    if (Prefs[a].type == STRING) {
+      json += "\"" + String(Prefs[a].value.str ? Prefs[a].value.str : "") + "\"";
+    } else if (Prefs[a].type == UINT8) {
+      json += String(Prefs[a].value.uint8);
+    } else if (Prefs[a].type == UINT16) {
+      json += String(Prefs[a].value.uint16);
+    } else if (Prefs[a].type == INT16) {
+      json += String(Prefs[a].value.int16);
+    } else if (Prefs[a].type == INT32) {
+      json += String(Prefs[a].value.int32);
+    } else if (Prefs[a].type == VFLOAT) {
+      json += String(Prefs[a].value.vfloat, 4);
+    } else {
+      json += "null";
+    }
+  }
+  json += "}";
+  send_json(request, 200, json);
+}
+
+// POST /api/preferences
+void api_post_preferences_body(AsyncWebServerRequest *request, uint8_t *data, size_t len, size_t index, size_t total) {
+  String body;
+  for (size_t i = 0; i < len; i++) body += (char)data[i];
+  // Store body for processing in the request handler
+  request->_tempObject = strdup(body.c_str());
+}
+
+void api_post_preferences(AsyncWebServerRequest *request) {
+  if (!api_auth(request)) return;
+
+  char *body = (char*)request->_tempObject;
+  if (!body) {
+    send_json(request, 400, "{\"ok\":false,\"errors\":[\"No body\"]}");
+    return;
+  }
+
+  String sbody = String(body);
+  free(body);
+  request->_tempObject = NULL;
+
+  bool save = sbody.indexOf("\"save\":true") >= 0;
+  String errors = "";
+
+  // Parse each key-value pair from the JSON body
+  for (uint16_t a = 1; a < PRF_end; a++) {
+    if (Prefs[a].type == NONE) continue;  // skip uninitialized prefs
+    String key = String("\"") + PrefsName[a] + "\"";
+    int ki = sbody.indexOf(key);
+    if (ki < 0) continue;
+
+    int ci = sbody.indexOf(":", ki + key.length());
+    if (ci < 0) continue;
+
+    String val;
+    // Check if value is a string (starts with quote)
+    int nextNonSpace = ci + 1;
+    while (nextNonSpace < (int)sbody.length() && sbody[nextNonSpace] == ' ') nextNonSpace++;
+
+    if (sbody[nextNonSpace] == '"') {
+      int q2 = sbody.indexOf("\"", nextNonSpace + 1);
+      val = sbody.substring(nextNonSpace + 1, q2);
+    } else {
+      // Number value - find end (comma, brace, or end)
+      int end = nextNonSpace;
+      while (end < (int)sbody.length() && sbody[end] != ',' && sbody[end] != '}') end++;
+      val = sbody.substring(nextNonSpace, end);
+      val.trim();
+    }
+
+    if (!Change_prefs_value(String(PrefsName[a]), val)) {
+      if (errors.length() > 0) errors += ",";
+      errors += "\"" + String(PrefsName[a]) + "\"";
+    }
+  }
+
+  Prefs_updated_hook();
+  if (save) Save_prefs();
+
+  if (errors.length() > 0) {
+    send_json(request, 200, "{\"ok\":false,\"errors\":[" + errors + "]}");
+  } else {
+    send_json(request, 200, "{\"ok\":true}");
+  }
+}
+
+// GET /api/programs
+void api_get_programs(AsyncWebServerRequest *request) {
+  if (!api_auth(request)) return;
+
+  if (Load_programs_dir()) {
+    send_json(request, 500, "{\"error\":\"Cannot read programs directory\"}");
+    return;
+  }
+
+  String json = "[";
+  for (uint16_t a = 0; a < Programs_DIR_size; a++) {
+    if (a > 0) json += ",";
+    String fpath = String(PRG_Directory) + "/" + String(Programs_DIR[a].filename);
+    String desc = "";
+    File f = SPIFFS.open(fpath.c_str(), "r");
+    if (f) { desc = f.readStringUntil('\n'); f.close(); }
+
+    desc.trim();
+    json += "{\"name\":\"" + json_escape(String(Programs_DIR[a].filename)) + "\"";
+    json += ",\"size\":" + String(Programs_DIR[a].filesize);
+    json += ",\"description\":\"" + json_escape(desc) + "\"}";
+  }
+  json += "]";
+  send_json(request, 200, json);
+}
+
+// POST /api/programs/:name/load
+void api_load_program(AsyncWebServerRequest *request) {
+  if (!api_auth(request)) return;
+
+  String url = request->url();
+  // Extract program name from /api/programs/<name>/load
+  int start = strlen("/api/programs/");
+  int end = url.indexOf("/load", start);
+  if (end < 0) {
+    send_json(request, 400, "{\"error\":\"Bad request\"}");
+    return;
+  }
+  String name = url.substring(start, end);
+
+  char prname[MAX_FILENAME];
+  strncpy(prname, name.c_str(), MAX_FILENAME - 1);
+  prname[MAX_FILENAME - 1] = '\0';
+
+  if (!Load_program(prname)) {
+    Load_program_to_run();
+    send_json(request, 200, "{\"ok\":true}");
+  } else {
+    send_json(request, 400, "{\"ok\":false,\"error\":\"Failed to load program\"}");
+  }
+}
+
+// DELETE /api/programs/:name
+void api_delete_program(AsyncWebServerRequest *request) {
+  if (!api_auth(request)) return;
+
+  String url = request->url();
+  String name = url.substring(strlen("/api/programs/"));
+
+  char path[MAX_FILENAME];
+  snprintf(path, sizeof(path), "%s/%s", PRG_Directory, name.c_str());
+
+  if (SPIFFS.exists(path)) {
+    SPIFFS.remove(path);
+    send_json(request, 200, "{\"ok\":true}");
+  } else {
+    send_json(request, 404, "{\"error\":\"Program not found\"}");
+  }
+}
+
+// GET /api/programs/:name (raw file)
+void api_get_program_file(AsyncWebServerRequest *request) {
+  if (!api_auth(request)) return;
+
+  String url = request->url();
+  String name = url.substring(strlen("/api/programs/"));
+
+  // Don't serve load/upload paths as files
+  if (name.indexOf("/") >= 0) {
+    request->send(404);
+    return;
+  }
+
+  char path[MAX_FILENAME];
+  snprintf(path, sizeof(path), "%s/%s", PRG_Directory, name.c_str());
+
+  if (SPIFFS.exists(path)) {
+    request->send(SPIFFS, path, "text/plain");
+  } else {
+    send_json(request, 404, "{\"error\":\"Not found\"}");
+  }
+}
+
+// Manage program upload (reuses validation logic from original)
+void api_handle_upload(AsyncWebServerRequest *request, String filename, size_t index, uint8_t *data, size_t len, bool final) {
+  static File newFile;
+  static boolean abort_upload = false;
+  String tmp = String(PRG_Directory);
   tmp.concat("/");
   tmp.concat(filename.c_str());
 
-  // Abort file upload if file is too large or there are some not allowed characters in program
-  if(abort){
-    abort=false;
-    if(newFile) delete_file(newFile);
+  if (abort_upload) {
+    abort_upload = false;
+    if (newFile) delete_file(newFile);
     request->client()->abort();
     return;
   }
 
-
-  // Checking how much has been uploaded - if more then MAX_Prog_File_Size - abort
-  if(len+index>MAX_Prog_File_Size){
-     DBG dbgLog(LOG_DEBUG,"[HTTP] Uploaded file too large! Aborting\n");
-     request->send(406, "text/html", "<html><body><h1>File is too large!</h1> Current limit is "+String(MAX_Prog_File_Size)+"<br><br><a href=/>Return to Home</a></body></html");
-     abort=true;
-     return;
+  if (len + index > MAX_Prog_File_Size) {
+    send_json(request, 406, "{\"error\":\"File too large\"}");
+    abort_upload = true;
+    return;
   }
-    
-  if(!index){
-    DBG dbgLog(LOG_INFO,"UploadStart: %s\n", tmp.c_str() );
-    
-    // Check if declared file size in header is not too large
-    if(request->hasHeader("Content-Length")){
+
+  if (!index) {
+    if (request->hasHeader("Content-Length")) {
       const AsyncWebHeader* h = request->getHeader("Content-Length");
-      if(h->value().toInt()>MAX_Prog_File_Size){
-        DBG dbgLog(LOG_DEBUG,"[HTTP] Uploaded file too large! Aborting\n");
-        request->send(406, "text/html", "<html><body><h1>File is too large!</h1> Current limit is "+String(MAX_Prog_File_Size)+"<br><br><a href=/programs/>Return to programs view</a></body></html");
-        abort=true;
+      if (h->value().toInt() > MAX_Prog_File_Size) {
+        send_json(request, 406, "{\"error\":\"File too large\"}");
+        abort_upload = true;
         return;
       }
     }
-
-    // Abort if filename is too long (otherwise esp will not write file to SPIFFS silently!)
-    if(tmp.length()>MAX_FILENAME){
-      DBG dbgLog(LOG_DEBUG,"[HTTP] Uploaded filename is too large! Aborting\n");
-      request->send(406, "text/html", "<html><body><h1>Filename is too long!</h1> Current limit is "+String(MAX_FILENAME)+"letters for directory and filename, so program name can be only "+String(MAX_PROGNAME)+" <br><br><a href=/programs/>Return to programs view</a></body></html");
-      abort=true;
+    if (tmp.length() > MAX_FILENAME) {
+      send_json(request, 406, "{\"error\":\"Filename too long\"}");
+      abort_upload = true;
       return;
     }
-
     char tmp_filename[MAX_PROGNAME];
-    strcpy(tmp_filename,filename.c_str());
-    // Abort if filename contains not allowed characters or trys to overwrite index.html
-    if(!valid_filename(tmp_filename) || filename.compareTo("index.html")==0){
-      DBG dbgLog(LOG_DEBUG,"[HTTP] Uploaded filename containg bad characters! Aborting\n");
-      request->send(406, "text/html", "<html><body><h1>Filename is bad!</h1> Filename contains not allowed characters - use letters, numbers and . _ signs <br><br><a href=/programs/>Return to programs view</a></body></html");
-      abort=true;
+    strcpy(tmp_filename, filename.c_str());
+    if (!valid_filename(tmp_filename) || filename.compareTo("index.html") == 0) {
+      send_json(request, 406, "{\"error\":\"Invalid filename\"}");
+      abort_upload = true;
       return;
     }
-    
     if (newFile) newFile.close();
-    newFile = SPIFFS.open( tmp.c_str(), "w");
+    newFile = SPIFFS.open(tmp.c_str(), "w");
   }
-  DBG dbgLog(LOG_DEBUG,"[HTTP] Next iteration of file upload...\n");
-  for(size_t i=0; i<len; i++){
-    if(!check_valid_chars(data[i])){ // Basic sanitization - check for allowed characters
-      request->send(200, "text/html", "<html><body><h1>File contains not allowed character(s)!</h1> You can use all letters, numbers and basic symbols in ASCII code.<br><br><a href=/>Return to Home</a></body></html");
+
+  for (size_t i = 0; i < len; i++) {
+    if (!check_valid_chars(data[i])) {
+      send_json(request, 400, "{\"error\":\"Invalid characters in file\"}");
       delete_file(newFile);
-      DBG dbgLog(LOG_ERR,"[HTTP] Basic program check failed!\n");
-      abort=true;
+      abort_upload = true;
       return;
-    }else newFile.write(data[i]);
+    } else {
+      newFile.write(data[i]);
+    }
   }
-  if(final){
+
+  if (final) {
     newFile.flush();
-    DBG dbgLog(LOG_DEBUG,"[HTTP] UploadEnd: %s, %d B\n", newFile.name(), newFile.size());
     newFile.close();
-
-    char fname[22];
-    strcpy(fname,filename.c_str());
-    DBG dbgLog(LOG_INFO,"[HTTP] Checking uploaded program structure: '%s'\n",fname); 
-    uint8_t err=Load_program(fname);
-    
-    if(err){  // program did not validate correctly
-      request->send(200, "text/html", "<html><body><h1>Program stucture is incorrect!</h1> Error code "+String(err)+".<br><br><a href=/programs/>Return to programs</a></body></html");
-      delete_file(newFile=SPIFFS.open( tmp.c_str(), "r"));  // we need to open file again - to close it with already existing function
-      DBG dbgLog(LOG_ERR,"[HTTP] Detailed program check failed!\n");
-      abort=true; // this will never happend...
-      request->redirect("/programs");
-    }else{ // Everything went fine - commit file
-      Generate_INDEX();
-      request->redirect("/programs");
+    char fname[MAX_PROGNAME];
+    strcpy(fname, filename.c_str());
+    uint8_t err = Load_program(fname);
+    if (err) {
+      delete_file(newFile = SPIFFS.open(tmp.c_str(), "r"));
+      send_json(request, 400, "{\"error\":\"Invalid program structure\"}");
+    } else {
+      send_json(request, 200, "{\"ok\":true}");
     }
   }
 }
 
+// GET /api/logs
+void api_get_logs(AsyncWebServerRequest *request) {
+  if (!api_auth(request)) return;
 
-// Handle delete - second run, post - actual deletion
-//
-void POST_Handle_Delete(AsyncWebServerRequest *request){
+  if (Load_LOGS_Dir()) {
+    send_json(request, 500, "{\"error\":\"Cannot read logs directory\"}");
+    return;
+  }
 
-  if(!_webAuth(request)) return;
+  String json = "[";
+  for (uint16_t a = 0; a < Logs_DIR_size; a++) {
+    if (a > 0) json += ",";
+    String fpath = String(LOG_Directory) + "/" + String(Logs_DIR[a].filename);
+    String desc = "";
+    if (fpath.endsWith(".log")) {
+      File f = SPIFFS.open(fpath.c_str(), "r");
+      if (f) { desc = f.readStringUntil('\n'); f.close(); }
+    }
+    desc.trim();
+    json += "{\"name\":\"" + json_escape(String(Logs_DIR[a].filename)) + "\"";
+    json += ",\"size\":" + String(Logs_DIR[a].filesize);
+    json += ",\"description\":\"" + json_escape(desc) + "\"}";
+  }
+  json += "]";
+  send_json(request, 200, json);
+}
 
-  //Check if POST (but not File) parameter exists
-  if(request->hasParam("prog_name", true) && request->hasParam("yes", true)){
-    const AsyncWebParameter* p = request->getParam("yes", true);
-    if(p->value().compareTo(String("Yes!"))==0){ // yes user want's to delete program
-      const AsyncWebParameter* p = request->getParam("prog_name", true);
-      char path[32];
-      sprintf(path,"%s/%.*s",PRG_Directory,MAX_PROGNAME,p->value().c_str());
-      DBG dbgLog(LOG_DEBUG,"[HTTP] Removing program: %s with fpath:%s\n",p->value().c_str(),path);
-      if(SPIFFS.exists(path)){
-        SPIFFS.remove(path);
-        Generate_INDEX();
-      }
+// GET /api/logs/:name
+void api_get_log_file(AsyncWebServerRequest *request) {
+  if (!api_auth(request)) return;
+
+  String url = request->url();
+  String name = url.substring(strlen("/api/logs/"));
+  char path[MAX_FILENAME];
+  snprintf(path, sizeof(path), "%s/%s", LOG_Directory, name.c_str());
+
+  if (SPIFFS.exists(path)) {
+    request->send(SPIFFS, path, "text/plain");
+  } else {
+    send_json(request, 404, "{\"error\":\"Not found\"}");
+  }
+}
+
+// GET /api/debug
+void api_get_debug(AsyncWebServerRequest *request) {
+  if (!api_auth(request)) return;
+
+  uint64_t chipid = ESP.getEfuseMac();
+  char chip_id[14];
+  sprintf(chip_id, "%04X%08X", (uint16_t)(chipid >> 32), (uint32_t)chipid);
+
+  float flash_size = (float)ESP.getFlashChipSize() / 1024.0 / 1024.0;
+  float flash_freq = (float)ESP.getFlashChipSpeed() / 1000.0 / 1000.0;
+  float sketch_size = (float)ESP.getSketchSize() / 1024;
+  float sketch_free = (float)ESP.getFreeSketchSpace() / 1024;
+  float heap_total = (float)ESP.getHeapSize() / 1024;
+  float heap_free = (float)ESP.getFreeHeap() / 1024;
+  float heap_min_free = (float)ESP.getMinFreeHeap() / 1024;
+  float psram_total = (float)ESP.getPsramSize() / 1024;
+  float psram_free = (float)ESP.getFreePsram() / 1024;
+  float spiffs_total = (float)SPIFFS.totalBytes() / 1024.0;
+  float spiffs_used = (float)SPIFFS.usedBytes() / 1024.0;
+
+  String json = "{";
+  json += "\"version\":\"" + String(PVer) + " " + String(PDate) + "\"";
+  json += ",\"chip_id\":\"" + String(chip_id) + "\"";
+  json += ",\"chip_model\":\"" + String(ESP.getChipModel()) + "\"";
+  json += ",\"chip_rev\":" + String(ESP.getChipRevision());
+  json += ",\"chip_cores\":" + String(ESP.getChipCores());
+  json += ",\"cpu_freq\":" + String(ESP.getCpuFreqMHz());
+  json += ",\"sdk_version\":\"" + String(ESP.getSdkVersion()) + "\"";
+  json += ",\"mac_address\":\"" + WiFi.macAddress() + "\"";
+  json += ",\"flash_size\":" + String(flash_size, 2);
+  json += ",\"flash_freq\":" + String(flash_freq, 2);
+  json += ",\"flash_mode\":\"" + String(ESP.getFlashChipMode()) + "\"";
+  json += ",\"sketch_size\":" + String(sketch_size, 1);
+  json += ",\"sketch_free\":" + String(sketch_free, 1);
+  json += ",\"heap_total\":" + String(heap_total, 1);
+  json += ",\"heap_free\":" + String(heap_free, 1);
+  json += ",\"heap_min_free\":" + String(heap_min_free, 1);
+  json += ",\"psram_total\":" + String(psram_total, 1);
+  json += ",\"psram_free\":" + String(psram_free, 1);
+  json += ",\"spiffs_total\":" + String(spiffs_total, 1);
+  json += ",\"spiffs_used\":" + String(spiffs_used, 1);
+  json += "}";
+  send_json(request, 200, json);
+}
+
+// GET /api/chart-data
+void api_get_chart_data(AsyncWebServerRequest *request) {
+  if (!api_auth(request)) return;
+
+  String json = "{\"program_name\":\"" + String(Program_run_name ? Program_run_name : "") + "\"";
+  json += ",\"log_file\":\"" + String(CSVFile ? CSVFile.path() : "") + "\"";
+  json += ",\"start_time\":" + String((long)Program_run_start);
+
+  // Setpoint profile from loaded program
+  json += ",\"profile\":[";
+  if (Program_run_size > 0) {
+    uint16_t start_temp = Program_start_temp ? Program_start_temp : (uint16_t)kiln_temp;
+    json += "{\"time\":0,\"setpoint\":" + String(start_temp) + "}";
+
+    uint32_t elapsed = 0;
+    for (uint16_t a = 0; a < Program_run_size; a++) {
+      elapsed += Program_run[a].togo;
+      json += ",{\"time\":" + String(elapsed) + ",\"setpoint\":" + String(Program_run[a].temp) + "}";
+      elapsed += Program_run[a].dwell;
+      json += ",{\"time\":" + String(elapsed) + ",\"setpoint\":" + String(Program_run[a].temp) + "}";
     }
   }
-  request->redirect("/programs");
+  json += "]";
+
+  json += "}";
+  send_json(request, 200, json);
 }
 
-
-// Handle delete - first run, get - are you sure question
-//
-void GET_Handle_Delete(AsyncWebServerRequest *request){
-File tmpf;
-String tmps;
-
-  DBG dbgLog(LOG_DEBUG,"[HTTP]  Request type: %d\n",request->method());
-  DBG dbgLog(LOG_DEBUG,"[HTTP]  Request url: %s\n",request->url().c_str());
-
-  if(!request->hasParam("prog_name") || !(tmpf=SPIFFS.open("/delete.html", "r")) ){  // if no program to delete - skip
-    DBG dbgLog(LOG_ERR,"[HTTP]  Failed to find GET or open delete.html");
-    request->redirect("/programs");
-    return;
-  }
- 
-  const AsyncWebParameter* p = request->getParam("prog_name");
-  
-  AsyncResponseStream *response = request->beginResponseStream("text/html");
-  response->addHeader("Server","ESP Async Web Server");
-
-  DBG dbgLog(LOG_DEBUG,"[HTTP] Opened file is %s, program name is:%s\n",tmpf.path(),p->value().c_str());
-  
-  while(tmpf.available()){
-    tmps=tmpf.readStringUntil('\n');
-    tmps.replace("%PROGRAM_NAME%",p->value());
-    //DBG Serial.printf("-:%s:\n",tmps.c_str());
-    response->println(tmps.c_str());
-  }
-
-  tmpf.close();
-  request->send(response);
-}
-
-
-// Load program from file to memory
-//
-void GET_Handle_Load(AsyncWebServerRequest *request){
-char prname[MAX_FILENAME];
-
-  if(!request->hasParam("prog_name")){  // if no program to load - skip
-    DBG dbgLog(LOG_ERR,"[HTTP] Failed to load program - no program name");
-    request->redirect("/programs");
-    return;
-  }
-
-  const AsyncWebParameter* p = request->getParam("prog_name");
-  strcpy(prname,p->value().c_str());
-  if(!Load_program(prname)){
-    request->redirect("/index.html");
-    Load_program_to_run();
-    return;
-  }else{
-    DBG dbgLog(LOG_ERR,"[HTTP] Failed to load program - Load_program() failed");
-    request->redirect("/programs");
-    return;
-  }
-}
-
-
-// Handle prefs upload
-//
-void handlePrefs(AsyncWebServerRequest *request){
-boolean save=false;
-
-  if(!_webAuth(request)) return;
-
-  int params = request->params();
-  for(int i=0;i<params;i++){
-    const AsyncWebParameter* p = request->getParam(i);
-    if(p->isPost()){
-      DBG dbgLog(LOG_DEBUG,"[HTTP] Prefs parser POST[%s]: %s\n", p->name().c_str(), p->value().c_str());
-      if(p->name().equalsIgnoreCase("save")){
-        save=true;
-        continue;
-      }else if(p->name().equalsIgnoreCase("pidauto")){
-        DBG dbgLog(LOG_DEBUG,"[HTTP] Handle PID Auto Calibration");        
-        CalibrateInit();
-        continue;
-      }else if(p->name().equalsIgnoreCase("update")){
-        continue;
-      }else if(!Change_prefs_value(p->name(),p->value())){
-        DBG dbgLog(LOG_DEBUG,"[HTTP]!!! We have post error for %s with '%s'\n",p->name().c_str(),p->value().c_str());
-        // we have some errors add new field to error list
-        if(Errors!=NULL){
-          DBG dbgLog(LOG_DEBUG,"[HTTP] Realloc call of size %d\n",(strlen(Errors)+p->name().length()+3)*sizeof(char));
-          Errors=(char *)REALLOC(Errors,(strlen(Errors)+p->name().length()+3)*sizeof(char));
-          strcat(Errors," ");
-          strcat(Errors,p->name().c_str());
-          DBG dbgLog(LOG_DEBUG,"[HTTP] Errors now:%s\n",Errors);
-        }else{
-          DBG dbgLog(LOG_DEBUG,"[HTTP] Malloc call of size %d\n",(p->name().length()+3)*sizeof(char));
-          Errors=strdup(p->name().c_str());
-          DBG dbgLog(LOG_DEBUG,"[HTTP] Errors now:%s\n",Errors);
-        }
-      }
-    }
-  }
-  Prefs_updated_hook();
-  if(save){
-    Save_prefs();
-  }
-  request->send(SPIFFS, "/preferences.html", String(), false, Preferences_parser);
-}
-
-
-// Handler for index.html with POST - program control
-//
-void handleIndexPost(AsyncWebServerRequest *request){
-int params = request->params();
-
-  if(!_webAuth(request)) return;
-
-  for(int i=0;i<params;i++){
-    const AsyncWebParameter* p = request->getParam(i);
-    if(p->isPost()){
-      DBG dbgLog(LOG_DEBUG,"[HTTP] Index post parser: POST[%s]: %s\n", p->name().c_str(), p->value().c_str());
-      if(p->name().equalsIgnoreCase("prog_start")){ // start program
-        if(Program_run_state==PR_PAUSED) RESUME_Program();
-        else START_Program();
-      }else if(p->name().equalsIgnoreCase("prog_pause") && Program_run_state==PR_RUNNING){
-        PAUSE_Program();
-      }else if(p->name().equalsIgnoreCase("prog_end") && (Program_run_state==PR_RUNNING || Program_run_state==PR_PAUSED)){
-        END_Program();
-      }else if(p->name().equalsIgnoreCase("prog_abort")){
-        ABORT_Program(PR_ERR_USER_ABORT);
-      }
-    }
-  }
-  request->send(SPIFFS, "/index.html");
-}
-
-
-// Handle json vars for js
-//
-String handleVars(const String& var){
-char str[30];
-struct tm timeinfo, *tmm;
-
-  if(var=="KILN_TEMP") return String(kiln_temp);
-  else if(var=="SET_TEMP") return String(set_temp);
-  else if(var=="ENV_TEMP") return String(int_temp);
-  else if(var=="CASE_TEMP") return String(case_temp);
-  else if(var=="HEAT_TIME"){
-    double ht = (pid_out/Prefs[PRF_PID_WINDOW].value.uint16)*100*PID_WINDOW_DIVIDER;
-    return String(ht < 0 ? 0 : ht);
-  }
-  else if(var=="TEMP_CHANGE") return String(temp_incr);
-  else if(var=="STEP"){
-    if(Program_run_state==PR_RUNNING){
-      if(temp_incr==0) strcpy(str,"Dwell");
-      else strcpy(str,"Running");
-    }else strcpy(str,Prog_Run_Names[Program_run_state]);
-    return String(Program_run_step+1)+" of "+String(Program_run_size)+" - "+String(str);
-  }
-  else if(var=="CURR_TIME"){
-    if(getLocalTime(&timeinfo)){
-      strftime (str, 29, "%F %T", &timeinfo);
-      return String(str);
-    }
-  }else if(var=="PROG_START" && Program_run_start){
-    tmm = localtime(&Program_run_start);
-    strftime (str, 29, "%F %T", tmm);
-    return String(str);
-  }else if(var=="PROG_END" && Program_run_end){
-    tmm = localtime(&Program_run_end);
-    strftime (str, 29, "%F %T", tmm);
-    return String(str);
-  }else if(var=="LOG_FILE"){
-    if(CSVFile) return CSVFile.path();
-    else return String("/logs/test.csv");
-  }if(var=="PROGRAM_STATUS") return String(Program_run_state);
-  else return String(" "); 
-}
-
-
-// Function(s) writing LCD screenshot over WWW - not perfect - but working
-//
-char *screenshot;
-void out(const char *s){strcat(screenshot,s);}
-void do_screenshot(AsyncWebServerRequest *request){
-
-  screenshot=(char *)MALLOC(SCREEN_W*SCREEN_H*2*sizeof(char)+1);
-  if(screenshot==NULL){
-    DBG dbgLog(LOG_ERR,"[HTTP] Failed to allocate memory for screenshot");
-    request->send(500);
-    return;
-  }
-  *screenshot='\0';
-  //strcpy(screenshot,"");
-
-  AsyncResponseStream *response = request->beginResponseStream("image/x-portable-bitmap");
-  response->addHeader("Server","ESP Async Web Server");
-  response->addHeader("Content-Disposition","attachment; filename=\"PIDKiln_screenshot.pbm\"");
-
-  u8g2_WriteBufferPBM2(u8g2.getU8g2(),out);
-  response->println(screenshot);
-  free(screenshot); screenshot=NULL;
-  
-  request->send(response);
-}
-
-
-// Funnctin handling firmware upload/update (from https://github.com/lbernstone/asyncUpdate/blob/master/AsyncUpdate.ino)
-//
-void handleDoUpdate(AsyncWebServerRequest *request, const String& filename, size_t index, uint8_t *data, size_t len, bool final) {
-size_t content_len;
-  
-  if (!index){
-    DBG dbgLog(LOG_INFO,"[HTTP] Beginning firmware update\n");
-    content_len = request->contentLength();
-    // if filename includes spiffs, update the spiffs partition
+// Firmware update handler
+void api_handle_flash(AsyncWebServerRequest *request, const String& filename, size_t index, uint8_t *data, size_t len, bool final) {
+  if (!index) {
+    DBG dbgLog(LOG_INFO, "[HTTP] Beginning firmware update\n");
     int cmd = (filename.indexOf("spiffs") > -1) ? U_SPIFFS : U_FLASH;
     if (!Update.begin(UPDATE_SIZE_UNKNOWN, cmd)) {
       Update.printError(Serial);
@@ -709,12 +557,11 @@ size_t content_len;
   }
 
   if (final) {
-    AsyncWebServerResponse *response = request->beginResponse(200, "text/plain", "Please wait while the device reboots...");
-    response->addHeader("Refresh", "20; url=/about.html");
+    AsyncWebServerResponse *response = request->beginResponse(200, "application/json", "{\"ok\":true}");
     response->addHeader("Connection", "close");
     request->send(response);
     delay(1000);
-    if (!Update.end(true)){
+    if (!Update.end(true)) {
       Update.printError(Serial);
     } else {
       DBG Serial.println("[HTTP] Update complete");
@@ -724,138 +571,262 @@ size_t content_len;
   }
 }
 
+/*
+** WebSocket Handler
+*/
 
-// Basic WEB authentication
-//
-bool _webAuth(AsyncWebServerRequest *request){
-    if(!request->authenticate(Prefs[PRF_AUTH_USER].value.str,Prefs[PRF_AUTH_PASS].value.str,NULL,false)) {
-      request->requestAuthentication(NULL,false); // force basic auth
-      return false;
+void ws_push_state() {
+  if (ws.count() == 0) return;
+
+  char str[30];
+  struct tm timeinfo, *tmm;
+  String curr_time = "", prog_start = "", prog_end = "";
+
+  if (getLocalTime(&timeinfo)) {
+    strftime(str, 29, "%F %T", &timeinfo);
+    curr_time = String(str);
+  }
+  if (Program_run_start) {
+    tmm = localtime(&Program_run_start);
+    strftime(str, 29, "%F %T", tmm);
+    prog_start = String(str);
+  }
+  if (Program_run_end) {
+    tmm = localtime(&Program_run_end);
+    strftime(str, 29, "%F %T", tmm);
+    prog_end = String(str);
+  }
+
+  double ht = (pid_out / Prefs[PRF_PID_WINDOW].value.uint16) * 100 * PID_WINDOW_DIVIDER;
+  if (ht < 0) ht = 0;
+
+  const char *step_label;
+  if (Program_run_state == PR_RUNNING) {
+    step_label = (temp_incr == 0) ? "Dwell" : "Running";
+  } else {
+    step_label = Prog_Run_Names[Program_run_state];
+  }
+
+  String json = "{\"type\":\"state\"";
+  json += ",\"kiln_temp\":" + String(kiln_temp, 1);
+  json += ",\"set_temp\":" + String(set_temp, 1);
+  json += ",\"int_temp\":" + String(int_temp, 1);
+  json += ",\"case_temp\":" + String(case_temp, 1);
+  json += ",\"heat_pct\":" + String(ht, 1);
+  json += ",\"temp_incr\":" + String(temp_incr, 1);
+  json += ",\"step\":" + String(Program_run_step + 1);
+  json += ",\"step_total\":" + String(Program_run_size);
+  json += ",\"step_label\":\"" + String(step_label) + "\"";
+  json += ",\"status\":" + String(Program_run_state);
+  json += ",\"status_name\":\"" + String(Prog_Run_Names[Program_run_state]) + "\"";
+  json += ",\"program_name\":\"" + String(Program_run_name ? Program_run_name : "") + "\"";
+  json += ",\"curr_time\":\"" + curr_time + "\"";
+  json += ",\"prog_start\":\"" + prog_start + "\"";
+  json += ",\"prog_end\":\"" + prog_end + "\"";
+  json += "}";
+
+  ws.textAll(json);
+}
+
+void handle_ws_message(AsyncWebSocketClient *client, uint8_t *data, size_t len) {
+  String msg;
+  for (size_t i = 0; i < len; i++) msg += (char)data[i];
+
+  // Parse action from {"type":"command","action":"xxx"}
+  int ai = msg.indexOf("\"action\"");
+  if (ai < 0) return;
+  int q1 = msg.indexOf("\"", ai + 9);
+  int q2 = msg.indexOf("\"", q1 + 1);
+  if (q1 < 0 || q2 <= q1) return;
+  String action = msg.substring(q1 + 1, q2);
+
+  bool ok = true;
+  String error = "";
+
+  // Don't call program functions directly from AsyncTCP task.
+  // Set a flag that the FreeRTOS program loop picks up safely.
+  if (action == "start") {
+    if (Program_run_state == PR_PAUSED) ws_pending_cmd = WS_CMD_RESUME;
+    else if (Program_run_state == PR_READY) ws_pending_cmd = WS_CMD_START;
+    else { ok = false; error = "No program ready"; }
+  } else if (action == "resume") {
+    if (Program_run_state == PR_PAUSED) ws_pending_cmd = WS_CMD_RESUME;
+    else { ok = false; error = "Not paused"; }
+  } else if (action == "pause") {
+    if (Program_run_state == PR_RUNNING) ws_pending_cmd = WS_CMD_PAUSE;
+    else { ok = false; error = "Not running"; }
+  } else if (action == "stop") {
+    if (Program_run_state == PR_RUNNING || Program_run_state == PR_PAUSED) ws_pending_cmd = WS_CMD_STOP;
+    else { ok = false; error = "Not running"; }
+  } else if (action == "abort") {
+    ws_pending_cmd = WS_CMD_ABORT;
+  } else {
+    ok = false;
+    error = "Unknown action";
+  }
+
+  String ack = "{\"type\":\"ack\",\"action\":\"" + action + "\",\"ok\":" + (ok ? "true" : "false");
+  if (!ok) ack += ",\"error\":\"" + error + "\"";
+  ack += "}";
+  client->text(ack);
+}
+
+void onWsEvent(AsyncWebSocket *server, AsyncWebSocketClient *client, AwsEventType type, void *arg, uint8_t *data, size_t len) {
+  if (type == WS_EVT_CONNECT) {
+    // WS auth relies on the SPA requiring login before loading.
+    // REST API endpoints still validate Bearer tokens independently.
+    DBG dbgLog(LOG_INFO, "[WS] Client %u connected\n", client->id());
+  } else if (type == WS_EVT_DISCONNECT) {
+    DBG dbgLog(LOG_INFO, "[WS] Client %u disconnected\n", client->id());
+  } else if (type == WS_EVT_DATA) {
+    AwsFrameInfo *info = (AwsFrameInfo*)arg;
+    if (info->final && info->index == 0 && info->len == len && info->opcode == WS_TEXT) {
+      handle_ws_message(client, data, len);
     }
-    return true;
+  }
+}
+
+// Periodic WebSocket push - call from main loop or FreeRTOS task
+void ws_loop() {
+  unsigned long now_ms = millis();
+  if (now_ms - ws_last_push >= WS_PUSH_INTERVAL_MS) {
+    ws_last_push = now_ms;
+    ws_push_state();
+    ws.cleanupClients();
+  }
 }
 
 
-/* 
-** Setup Webserver screen 
+/*
+** Setup Webserver
 **
 */
 void SETUP_WebServer(void) {
-  // Route for root / web page
-  server.on("/", HTTP_GET, [](AsyncWebServerRequest *request){
-    request->redirect("/index.html");
-  });
+  init_sessions();
 
-  server.serveStatic("/index.html", SPIFFS, "/index.html").setAuthentication(Prefs[PRF_AUTH_USER].value.str,Prefs[PRF_AUTH_PASS].value.str);
-  server.serveStatic("/index_local.html", SPIFFS, "/index_local.html").setAuthentication(Prefs[PRF_AUTH_USER].value.str,Prefs[PRF_AUTH_PASS].value.str);
-  
-  server.on("/index.html", HTTP_POST, handleIndexPost);
-  server.on("/index_local.html", HTTP_POST, handleIndexPost);
-  
-  server.on("/js/chart.js", HTTP_GET, [](AsyncWebServerRequest *request){
-    if(!_webAuth(request)) return;
-    request->send(SPIFFS, "/js/chart.js", String(), false, Chart_parser);
-  });
+  // WebSocket
+  ws.onEvent(onWsEvent);
+  server.addHandler(&ws);
 
+  // API: Login (no auth required)
+  server.on("/api/login", HTTP_POST, handle_login, NULL, handle_login_body);
 
-  if(Prefs[PRF_HTTP_JS_LOCAL].value.str){
-    server.on("/js/jquery-3.5.1.min.js", HTTP_GET, [](AsyncWebServerRequest* request) {
-      AsyncWebServerResponse* response = request->beginResponse(SPIFFS, "/js/jquery-3.5.1.min.js", "text/javascript");
-      response->addHeader("Content-Encoding", "gzip");
-      request->send(response);
-    });
-    server.on("/js/Chart.2.9.3.bundle.min.js", HTTP_GET, [](AsyncWebServerRequest* request) {
-      AsyncWebServerResponse* response = request->beginResponse(SPIFFS, "/js/Chart.2.9.3.bundle.min.js", "text/javascript");
-      response->addHeader("Content-Encoding", "gzip");
-      request->send(response);
-    });
-    server.on("/js/chartjs-datasource.min.js", HTTP_GET, [](AsyncWebServerRequest* request) {
-      AsyncWebServerResponse* response = request->beginResponse(SPIFFS, "/js/chartjs-datasource.min.js", "text/javascript");
-      response->addHeader("Content-Encoding", "gzip");
-      request->send(response);
-    });
-  }else{
-    server.on("/js/jquery-3.5.1.min.js", HTTP_GET, [](AsyncWebServerRequest* request) {
-      request->redirect(JS_JQUERY);
-    });
-    server.on("/js/Chart.2.9.3.bundle.min.js", HTTP_GET, [](AsyncWebServerRequest* request) {
-      request->redirect(JS_CHART);
-    });
-    server.on("/js/chartjs-datasource.min.js", HTTP_GET, [](AsyncWebServerRequest* request) {
-      request->redirect(JS_CHART_DS);
-    });
-  }
+  // API: Preferences
+  server.on("/api/preferences", HTTP_GET, api_get_preferences);
+  server.on("/api/preferences", HTTP_POST, [](AsyncWebServerRequest *request) {
+    if (!api_auth(request)) return;
+    char *body = (char*)request->_tempObject;
+    if (!body) {
+      send_json(request, 400, "{\"ok\":false,\"errors\":[\"No body\"]}");
+      return;
+    }
+    // Body was stored by body handler, process it
+    api_post_preferences(request);
+  }, NULL, api_post_preferences_body);
 
+  // API: Programs
+  server.on("/api/programs", HTTP_GET, api_get_programs);
+  server.on("/api/programs/upload", HTTP_POST, [](AsyncWebServerRequest *request) {
+    if (!api_auth(request)) return;
+    send_json(request, 200, "{\"ok\":true}");
+  }, api_handle_upload);
 
-  server.on("/PIDKiln_vars.json", HTTP_GET, [](AsyncWebServerRequest *request){
-    if(!_webAuth(request)) return;
-    request->send(SPIFFS, "/PIDKiln_vars.json", "application/json", false, handleVars);
-  });
+  // API: Logs
+  server.on("/api/logs", HTTP_GET, api_get_logs);
 
-  // Set default file for programs to index.html - because webserver was programmed by some Windows @%$$# :/
-  server.serveStatic("/programs/", SPIFFS, "/programs/").setDefaultFile("index.html").setAuthentication(Prefs[PRF_AUTH_USER].value.str,Prefs[PRF_AUTH_PASS].value.str);
-  server.serveStatic("/logs/", SPIFFS, "/logs/").setDefaultFile("index.html").setAuthentication(Prefs[PRF_AUTH_USER].value.str,Prefs[PRF_AUTH_PASS].value.str);
+  // API: Debug
+  server.on("/api/debug", HTTP_GET, api_get_debug);
 
-  // Upload new programs
-  server.on("/upload", HTTP_POST, [](AsyncWebServerRequest *request){
-    if(!_webAuth(request)) return;
-    request->send(200);
-  }, handleUpload);
+  // API: Chart data
+  server.on("/api/chart-data", HTTP_GET, api_get_chart_data);
 
-  server.on("/debug_board.html", HTTP_GET, [](AsyncWebServerRequest *request){
-    if(!_webAuth(request)) return;
-    request->send(SPIFFS, "/debug_board.html", String(), false, Debug_ESP32);
-  });
-
-  server.on("/preferences.html", HTTP_GET, [](AsyncWebServerRequest *request){
-    if(!_webAuth(request)) return;
-    request->send(SPIFFS, "/preferences.html", String(), false, Preferences_parser);
-  });
-
-  server.on("/preferences.html", HTTP_POST, handlePrefs);
-  
-  server.on("/delete.html", HTTP_GET, GET_Handle_Delete);
-  
-  server.on("/delete.html", HTTP_POST, POST_Handle_Delete);
-
-  server.on("/load.html", HTTP_GET, GET_Handle_Load);
-
-  server.on("/screenshot.html", HTTP_GET, do_screenshot);
-
-  server.on("/about.html", HTTP_GET, [](AsyncWebServerRequest *request){
-    if(!_webAuth(request)) return;
-    request->send(SPIFFS, "/about.html", String(), false, About_parser);
-  });
-
-  server.on("/flash_firmware.html", HTTP_GET, [](AsyncWebServerRequest *request){
-    if(!_webAuth(request)) return;
-    request->send(SPIFFS, "/flash_firmware.html", String(), false, Preferences_parser);
-  });
-  
-  server.on("/flash_firmware.html", HTTP_POST,
-    [](AsyncWebServerRequest *request) { if(!_webAuth(request)) return; },
-    [](AsyncWebServerRequest *request, const String& filename, size_t index, uint8_t *data,
-                  size_t len, bool final) {handleDoUpdate(request, filename, index, data, len, final);}
+  // API: Flash firmware
+  server.on("/api/flash", HTTP_POST,
+    [](AsyncWebServerRequest *request) {
+      if (!api_auth(request)) return;
+    },
+    [](AsyncWebServerRequest *request, const String& filename, size_t index, uint8_t *data, size_t len, bool final) {
+      api_handle_flash(request, filename, index, data, len, final);
+    }
   );
-  
-  // Serve some static data
-  server.serveStatic("/js/", SPIFFS, "/js/");
-  server.serveStatic("/css/", SPIFFS, "/css/");
-  server.serveStatic(PREFS_FILE, SPIFFS, PREFS_FILE).setAuthentication(Prefs[PRF_AUTH_USER].value.str,Prefs[PRF_AUTH_PASS].value.str);
 
+  server.onNotFound([](AsyncWebServerRequest *request) {
+    String url = request->url();
 
-  server.onNotFound([](AsyncWebServerRequest *request){
-    //request->send(404);
-    request->send(404, "text/plain", "File not found");
+    // Route: /api/programs/:name/load
+    if (url.startsWith("/api/programs/") && url.endsWith("/load") && request->method() == HTTP_POST) {
+      api_load_program(request);
+      return;
+    }
+
+    // Route: DELETE /api/programs/:name
+    if (url.startsWith("/api/programs/") && request->method() == HTTP_DELETE) {
+      api_delete_program(request);
+      return;
+    }
+
+    // Route: GET /api/programs/:name (raw file)
+    if (url.startsWith("/api/programs/") && request->method() == HTTP_GET) {
+      api_get_program_file(request);
+      return;
+    }
+
+    // Route: GET /api/logs/:name
+    if (url.startsWith("/api/logs/") && request->method() == HTTP_GET) {
+      api_get_log_file(request);
+      return;
+    }
+
+    // API 404
+    if (url.startsWith("/api/") || url.startsWith("/ws")) {
+      request->send(404, "application/json", "{\"error\":\"Not found\"}");
+      return;
+    }
+
+    // Static file serving with gzip support
+    // Only .gz files exist on SPIFFS (originals deleted at build time)
+    String path = url;
+    if (path.endsWith("/")) path += "index.html";
+
+    String gz_path = "/www" + path + ".gz";
+    DBG dbgLog(LOG_DEBUG, "[HTTP] Static: %s -> %s\n", url.c_str(), gz_path.c_str());
+    if (SPIFFS.exists(gz_path)) {
+      const char *mime = "application/octet-stream";
+      if (path.endsWith(".js")) mime = "application/javascript";
+      else if (path.endsWith(".css")) mime = "text/css";
+      else if (path.endsWith(".html")) mime = "text/html";
+      else if (path.endsWith(".json")) mime = "application/json";
+      else if (path.endsWith(".svg")) mime = "image/svg+xml";
+      else if (path.endsWith(".png")) mime = "image/png";
+      else if (path.endsWith(".ico")) mime = "image/x-icon";
+
+      DBG dbgLog(LOG_DEBUG, "[HTTP] Serving: %s as %s\n", gz_path.c_str(), mime);
+      AsyncWebServerResponse *response = request->beginResponse(SPIFFS, gz_path, mime);
+      response->addHeader("Content-Encoding", "gzip");
+      request->send(response);
+      return;
+    }
+
+    DBG dbgLog(LOG_DEBUG, "[HTTP] Not found on SPIFFS: %s\n", gz_path.c_str());
+    // SPA catch-all: serve index.html.gz for client-side routing
+    if (SPIFFS.exists("/www/index.html.gz")) {
+      AsyncWebServerResponse *response = request->beginResponse(SPIFFS, "/www/index.html.gz", "text/html");
+      response->addHeader("Content-Encoding", "gzip");
+      request->send(response);
+      return;
+    }
+
+    request->send(404, "text/plain", "Not found");
   });
 
   // Start server
   server.begin();
+  DBG dbgLog(LOG_INFO, "[HTTP] Web server started\n");
 }
 
 
 // Stop/disable web server
 //
-void STOP_WebServer(){
+void STOP_WebServer() {
   server.end();
 }

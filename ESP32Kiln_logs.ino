@@ -53,8 +53,6 @@ struct tm timeinfo, *tmm;
   }
   
   EnW_last=0;   // reset last energy consumption with new program
-  
-  Generate_LOGS_INDEX();
 }
 
 
@@ -108,7 +106,6 @@ char str[33];
     LOGFile.close();
   }
   Clean_LOGS();
-  Generate_LOGS_INDEX();
 }
 
 

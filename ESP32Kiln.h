@@ -235,8 +235,6 @@ typedef enum { // program menu positions
   PRF_WIFI_AP_USERNAME,
   PRF_WIFI_AP_PASS,
 
-  PRF_HTTP_JS_LOCAL,
-
   PRF_AUTH_USER,
   PRF_AUTH_PASS,
 
@@ -277,7 +275,6 @@ typedef enum { // program menu positions
 
 const char *PrefsName[]={
 "None","WiFi_SSID","WiFi_Password","WiFi_Mode","WiFi_Retry_cnt","WiFi_AP_Name","WiFi_AP_Username","WiFi_AP_Pass",
-"HTTP_Local_JS",
 "Auth_Username","Auth_Password",
 "NTP_Server1","NTP_Server2","NTP_Server3","GMT_Offset_sec","Daylight_Offset_sec","Initial_Date","Initial_Time",
 "PID_Algorithm", "PID_Window","PID_Kp","PID_Ki","PID_Kd","PID_POE","PID_Temp_Threshold", "PID_MeasureInterval",
@@ -320,8 +317,8 @@ File CSVFile,LOGFile;
 ** Other stuff
 **
 */
-const char *PVer = "ESP32Kiln v1.7";
-const char *PDate = "2025.07.23";
+const char *PVer = "ESP32Kiln v2.0";
+const char *PDate = "2026.12.05";
 
 // If defined debug - do debug, otherwise comment out all debug lines
 #define DBG if(DEBUG)
@@ -330,9 +327,37 @@ const char *PDate = "2025.07.23";
 WiFiUDP udpClient;
 Syslog syslog(udpClient, SYSLOG_PROTO_IETF);
 
-#define JS_JQUERY "https://code.jquery.com/jquery-3.5.1.min.js"
-#define JS_CHART "https://cdn.jsdelivr.net/npm/chart.js@2.9.3/dist/Chart.bundle.min.js"
-#define JS_CHART_DS "https://cdn.jsdelivr.net/npm/chartjs-plugin-datasource"
+/*
+** Session token authentication
+*/
+#define MAX_SESSIONS 5
+#define TOKEN_LENGTH 32
+#define SESSION_TIMEOUT_MS 86400000UL  // 24 hours
+
+struct Session {
+  char token[TOKEN_LENGTH + 1];
+  unsigned long last_active;
+  bool active;
+};
+
+Session sessions[MAX_SESSIONS];
+
+/*
+** WebSocket push interval and command queue
+*/
+#define WS_PUSH_INTERVAL_MS 2000
+unsigned long ws_last_push = 0;
+
+// Cross-task command from WebSocket to program loop
+typedef enum {
+  WS_CMD_NONE = 0,
+  WS_CMD_START,
+  WS_CMD_RESUME,
+  WS_CMD_PAUSE,
+  WS_CMD_STOP,
+  WS_CMD_ABORT
+} WS_COMMAND;
+volatile WS_COMMAND ws_pending_cmd = WS_CMD_NONE;
 
 /*
 ** Function defs

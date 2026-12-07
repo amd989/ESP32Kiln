@@ -1,3 +1,9 @@
+2.0 (2026.05.15)
+- modernized UI using current stacks
+
+1.8 (2026.04.12)
+- revisited PID tuning to use proper values. 
+
 1.7 (2025.07.23)
 - completed auto PID tuning.
 

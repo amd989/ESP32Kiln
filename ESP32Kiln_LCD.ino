@@ -516,7 +516,6 @@ static boolean yes=false;
         u8g2.clearBuffer();
       }
       Cleanup_program();
-      Generate_INDEX();
       delay(2500);
       LCD_display_programs(); // get back to program listing
       return;
