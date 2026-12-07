@@ -116,6 +116,8 @@ export const api = {
 
   getDebug: () => apiFetch<Record<string, unknown>>("/api/debug"),
 
+  getLcdScreenshot: () => apiFetch<string>("/api/lcd-screenshot"),
+
   getChartData: () =>
     apiFetch<{ profile: unknown[]; log_file: string; program_name: string; start_time: number }>(
       "/api/chart-data"

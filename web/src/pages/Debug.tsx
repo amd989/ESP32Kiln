@@ -1,5 +1,6 @@
 import { PageHeader } from "@/components/PageHeader";
 import { ReadingItem } from "@/components/ReadingItem";
+import { LcdScreenshot } from "@/components/LcdScreenshot";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 
@@ -59,6 +60,8 @@ const Debug = () => {
             <ReadingItem label="Used" value={`${d("spiffs_used")} KB`} />
           </div>
         </div>
+
+        <LcdScreenshot />
       </div>
     </div>
   );

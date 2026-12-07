@@ -369,6 +369,76 @@ class MockKiln {
   }
 }
 
+// --- Fake 128x64 LCD frame for GET /api/lcd-screenshot ---------------------------
+
+const LCD_W = 128;
+const LCD_H = 64;
+
+// 3x5 pixel font: five rows per glyph, bit 4 = left column, bit 1 = right column
+const FONT_3X5: Record<string, number[]> = {
+  "0": [7, 5, 5, 5, 7], "1": [2, 6, 2, 2, 7], "2": [7, 1, 7, 4, 7], "3": [7, 1, 3, 1, 7],
+  "4": [5, 5, 7, 1, 1], "5": [7, 4, 7, 1, 7], "6": [7, 4, 7, 5, 7], "7": [7, 1, 1, 2, 2],
+  "8": [7, 5, 7, 5, 7], "9": [7, 5, 7, 1, 7],
+  A: [2, 5, 7, 5, 5], B: [6, 5, 6, 5, 6], C: [3, 4, 4, 4, 3], D: [6, 5, 5, 5, 6],
+  E: [7, 4, 6, 4, 7], F: [7, 4, 6, 4, 4], G: [3, 4, 5, 5, 3], H: [5, 5, 7, 5, 5],
+  I: [7, 2, 2, 2, 7], J: [1, 1, 1, 5, 2], K: [5, 5, 6, 5, 5], L: [4, 4, 4, 4, 7],
+  M: [5, 7, 7, 5, 5], N: [6, 5, 5, 5, 5], O: [2, 5, 5, 5, 2], P: [6, 5, 6, 4, 4],
+  Q: [2, 5, 5, 6, 3], R: [6, 5, 6, 5, 5], S: [3, 4, 2, 1, 6], T: [7, 2, 2, 2, 2],
+  U: [5, 5, 5, 5, 7], V: [5, 5, 5, 5, 2], W: [5, 5, 7, 7, 5], X: [5, 5, 2, 5, 5],
+  Y: [5, 5, 2, 2, 2], Z: [7, 1, 2, 4, 7],
+  " ": [0, 0, 0, 0, 0], ":": [0, 2, 0, 2, 0], ".": [0, 0, 0, 0, 2], "-": [0, 0, 7, 0, 0],
+  "/": [1, 1, 2, 4, 4], "%": [5, 1, 2, 4, 5], _: [0, 0, 0, 0, 7],
+};
+
+function lcdText(px: Uint8Array, x: number, y: number, text: string, scale = 1) {
+  for (const ch of text.toUpperCase()) {
+    const rows = FONT_3X5[ch] ?? FONT_3X5[" "];
+    rows.forEach((bits, ry) => {
+      for (let rx = 0; rx < 3; rx++) {
+        if (!(bits & (4 >> rx))) continue;
+        for (let sy = 0; sy < scale; sy++) {
+          for (let sx = 0; sx < scale; sx++) {
+            const px_x = x + rx * scale + sx;
+            const px_y = y + ry * scale + sy;
+            if (px_x < LCD_W && px_y < LCD_H) px[px_y * LCD_W + px_x] = 1;
+          }
+        }
+      }
+    });
+    x += 4 * scale;
+  }
+}
+
+function lcdRect(px: Uint8Array, x: number, y: number, w: number, h: number, fill: boolean) {
+  for (let yy = y; yy < y + h; yy++) {
+    for (let xx = x; xx < x + w; xx++) {
+      if (fill || yy === y || yy === y + h - 1 || xx === x || xx === x + w - 1) px[yy * LCD_W + xx] = 1;
+    }
+  }
+}
+
+// Rough stand-in for the firmware's main view, as an ASCII PBM (P1) like the real endpoint
+function renderLcdPbm(s: ReturnType<MockKiln["stateMessage"]>): string {
+  const px = new Uint8Array(LCD_W * LCD_H);
+  lcdRect(px, 0, 0, LCD_W, LCD_H, false);
+  lcdText(px, 3, 3, "ESP32KILN MOCK");
+  lcdText(px, 3, 10, s.program_name ? s.program_name.replace(/\.txt$/, "") : "NO PROGRAM");
+  lcdText(px, 3, 19, `${Math.round(s.kiln_temp)}C`, 3);
+  lcdText(px, 70, 19, "SET");
+  lcdText(px, 70, 26, `${Math.round(s.set_temp)}C`, 2);
+  lcdText(px, 3, 39, `${s.status_name}  STEP ${s.step}/${s.step_total}`);
+  lcdRect(px, 3, 46, 102, 6, false);
+  lcdRect(px, 4, 47, Math.round(s.heat_pct), 4, true);
+  lcdText(px, 108, 46, `${Math.round(s.heat_pct)}%`);
+  lcdText(px, 3, 55, s.curr_time.slice(11) || "--:--:--");
+
+  let out = `P1\n${LCD_W} ${LCD_H}\n`;
+  for (let y = 0; y < LCD_H; y++) {
+    out += Array.from(px.subarray(y * LCD_W, (y + 1) * LCD_W)).join("") + "\n";
+  }
+  return out;
+}
+
 function sendJson(res: ServerResponse, status: number, body: unknown) {
   res.statusCode = status;
   res.setHeader("Content-Type", "application/json");
@@ -572,6 +642,13 @@ export function kilnMock(): Plugin {
           }
 
           if (url === "/api/chart-data" && method === "GET") return sendJson(res, 200, kiln.chartData());
+
+          if (url === "/api/lcd-screenshot" && method === "GET") {
+            res.statusCode = 200;
+            res.setHeader("Content-Type", "image/x-portable-bitmap");
+            res.setHeader("Cache-Control", "no-store");
+            return res.end(renderLcdPbm(kiln.stateMessage()));
+          }
 
           if (url === "/api/flash" && method === "POST") {
             await readBody(req);
